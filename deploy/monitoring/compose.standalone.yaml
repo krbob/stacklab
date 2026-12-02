@@ -15,7 +15,7 @@ services:
     labels:
       traefik.enable: "false"
   grafana:
-    image: grafana/grafana:13.3.0
+    image: grafana/grafana:13.3.2
     restart: unless-stopped
     network_mode: host
     environment:
