@@ -30,7 +30,7 @@
   lockFileMaintenance: {
     enabled: true,
     schedule: [
-      '* * 2 * *',
+      '* 12-23 2 * *',
     ],
     automerge: true,
   },

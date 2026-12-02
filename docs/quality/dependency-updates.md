@@ -14,8 +14,8 @@ and review expectations.
 - A branch is rebased only when it conflicts with `main`.
 - Existing branches may be refreshed outside the creation window so they remain
   current and real conflicts can be resolved.
-- Lockfile-only maintenance follows the same day-2 window and automerge gate so
-  transitive dependencies are refreshed even without a direct version change.
+- Lockfile-only maintenance opens from noon on day 2 in Europe/Warsaw. This gives
+  direct dependency PRs time to update the lockfile before the transitive refresh.
 - Nightly releases provide soak time between the post-stable update window and
   the next stable release.
 
