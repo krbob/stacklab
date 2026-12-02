@@ -13,7 +13,7 @@ services:
           create_host_path: false
 
   node-exporter:
-    image: prom/node-exporter:v1.12.1
+    image: prom/node-exporter:v1.13.1
     restart: unless-stopped
     network_mode: host
     pid: host
@@ -47,7 +47,7 @@ services:
       - traefik.enable=false
 
   cadvisor:
-    image: ghcr.io/google/cadvisor:v0.60.6
+    image: ghcr.io/google/cadvisor:v0.61.1
     restart: unless-stopped
     privileged: true
     pid: host
