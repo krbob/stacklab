@@ -197,6 +197,13 @@ func TestStateCaptureExcludesTransientDataAndEnforcesBudget(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(path, "private-state", "nested", "maintenance-rollback", "legitimate")); err != nil {
 		t.Fatal(err)
 	}
+	marker := "notification-restore-required"
+	if info, err := os.Stat(filepath.Join(path, "private-state", marker)); err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("captured notification recovery marker is missing or not private: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(state, marker)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("state capture modified live notification authorization: %v", err)
+	}
 	for _, name := range []string{"stacklab.db", "stacklab.db-wal", "backup/staging", "backup/restores", "backup/cache", "maintenance-rollback"} {
 		if _, err := os.Stat(filepath.Join(path, "private-state", name)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("transient %s retained: %v", name, err)

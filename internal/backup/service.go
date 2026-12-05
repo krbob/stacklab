@@ -28,21 +28,22 @@ type persistedRun struct {
 	PlanSnapshot Plan `json:"plan_snapshot"`
 }
 type state struct {
-	SnapshotClassifications map[string]snapshotClassification `json:"snapshot_classifications,omitempty"`
-	RetentionCursors        map[string]string                 `json:"retention_cursors,omitempty"`
-	CopyAttempts            map[string]copyAttempt            `json:"copy_attempts,omitempty"`
-	CopyAttemptsVersion     int                               `json:"copy_attempts_version,omitempty"`
-	MaintenanceAttempts     map[string]copyAttempt            `json:"maintenance_attempts,omitempty"`
-	VerifiedSnapshots       map[string]time.Time              `json:"verified_snapshots,omitempty"`
-	RestoreTests            map[string]time.Time              `json:"restore_tests,omitempty"`
-	CopyCheckpoints         map[string]copyCheckpoint         `json:"copy_checkpoints,omitempty"`
-	RestoreOrder            []string                          `json:"restore_order,omitempty"`
-	Restores                map[string]RestoreResult          `json:"restores"`
-	InstanceID              string                            `json:"instance_id"`
-	Version                 int                               `json:"version"`
-	Destinations            map[string]Destination            `json:"destinations"`
-	Plans                   map[string]Plan                   `json:"plans"`
-	Runs                    map[string]persistedRun           `json:"runs"`
+	MaintenanceStartFailures map[string]maintenanceStartFailure `json:"maintenance_start_failures,omitempty"`
+	SnapshotClassifications  map[string]snapshotClassification  `json:"snapshot_classifications,omitempty"`
+	RetentionCursors         map[string]string                  `json:"retention_cursors,omitempty"`
+	CopyAttempts             map[string]copyAttempt             `json:"copy_attempts,omitempty"`
+	CopyAttemptsVersion      int                                `json:"copy_attempts_version,omitempty"`
+	MaintenanceAttempts      map[string]copyAttempt             `json:"maintenance_attempts,omitempty"`
+	VerifiedSnapshots        map[string]time.Time               `json:"verified_snapshots,omitempty"`
+	RestoreTests             map[string]time.Time               `json:"restore_tests,omitempty"`
+	CopyCheckpoints          map[string]copyCheckpoint          `json:"copy_checkpoints,omitempty"`
+	RestoreOrder             []string                           `json:"restore_order,omitempty"`
+	Restores                 map[string]RestoreResult           `json:"restores"`
+	InstanceID               string                             `json:"instance_id"`
+	Version                  int                                `json:"version"`
+	Destinations             map[string]Destination             `json:"destinations"`
+	Plans                    map[string]Plan                    `json:"plans"`
+	Runs                     map[string]persistedRun            `json:"runs"`
 }
 
 type Service struct {
@@ -60,6 +61,7 @@ type Service struct {
 	recoveryError         string
 	policy                policyState
 	operationalNotify     func(context.Context, OperationalAlert) error
+	scheduleFailureNotify func(context.Context, string, time.Time, string) error
 	operationalAlerts     operationalAlertState
 	helperReady           bool
 	helperError           string

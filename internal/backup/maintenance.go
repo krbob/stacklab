@@ -44,9 +44,11 @@ func (s *Service) scheduleMaintenance(ctx context.Context, workers *backgroundWo
 				if workers != nil {
 					workers.release()
 				}
+				s.observeMaintenanceAdmissionFailure(ctx, destination.ID, action, due, err)
 				continue
 			}
 			s.mu.Lock()
+			delete(s.state.MaintenanceStartFailures, action+":"+destination.ID)
 			current := s.state.Destinations[destination.ID]
 			if action == "backup_check" {
 				current.LastCheckScheduledAt = &due

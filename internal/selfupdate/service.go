@@ -607,7 +607,12 @@ func (s *Service) reconcilePendingResult(ctx context.Context) {
 		_ = s.audit.RecordJob(ctx, job, details)
 	}
 	if s.notifications != nil {
-		_ = s.notifications.DispatchJob(ctx, job)
+		if err := s.notifications.DispatchJob(ctx, job); err != nil {
+			if s.logger != nil {
+				s.logger.Warn("self-update notification handoff pending")
+			}
+			return
+		}
 	}
 
 	state.PendingFinalize = false

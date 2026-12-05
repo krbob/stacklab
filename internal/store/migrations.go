@@ -10,7 +10,7 @@ import (
 
 var ErrSchemaTooNew = errors.New("sqlite schema is newer than this Stacklab version")
 
-const currentSchemaVersion = 6
+const currentSchemaVersion = 8
 
 type schemaMigration struct {
 	version int
@@ -25,6 +25,11 @@ var schemaMigrations = []schemaMigration{
 	{version: 4, name: "job_event_sequence", up: migrateJobEventSequence},
 	{version: 5, name: "job_request_id", up: migrateJobRequestID},
 	{version: 6, name: "image_update_warnings", up: migrateImageUpdateWarnings},
+	{version: 7, name: "notification_outbox", up: migrateNotificationOutbox},
+	{version: 8, name: "notification_push_devices", up: func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, PushSchemaSQL)
+		return err
+	}},
 }
 
 func (s *Store) runMigrations(ctx context.Context) error {

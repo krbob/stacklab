@@ -25,6 +25,7 @@ import (
 	"stacklab/internal/maintenance"
 	"stacklab/internal/maintenancejobs"
 	"stacklab/internal/notifications"
+	"stacklab/internal/push"
 	"stacklab/internal/retention"
 	"stacklab/internal/scheduler"
 	"stacklab/internal/selfupdate"
@@ -89,6 +90,16 @@ func newApplication(parent context.Context, cfg config.Config, logger *slog.Logg
 	auditService := audit.NewService(appStore)
 	jobService := jobs.NewService(appStore)
 	notificationService := notifications.NewService(appStore, logger)
+	pushService, err := push.NewService(appStore, push.Config{StateDir: cfg.DataDir, Subject: cfg.WebPushSubject, PublicBaseURL: cfg.PublicBaseURL})
+	if err != nil {
+		return nil, fmt.Errorf("initialize Web Push: %w", err)
+	}
+	if capabilities := pushService.Capabilities(); capabilities.Reason == "vapid_key_unavailable" {
+		logger.Warn("Web Push disabled; restore or repair the private VAPID key and restart Stacklab", slog.String("reason", capabilities.Reason))
+	}
+	if err := notificationService.ConfigureDelivery(parent, cfg.DataDir, pushService); err != nil {
+		return nil, fmt.Errorf("initialize notification delivery: %w", err)
+	}
 	stackReader := stacks.NewServiceReader(cfg, logger)
 	stackReader.AttachStore(appStore)
 	statsCollector := stacks.NewStatsCollector(logger)
@@ -114,6 +125,7 @@ func newApplication(parent context.Context, cfg config.Config, logger *slog.Logg
 	maintenanceService := maintenance.NewService()
 	maintenanceRunner := maintenancejobs.NewService(logger, jobService, auditService, stackReader, maintenanceService)
 	schedulerService := scheduler.NewService(appStore, auditService, maintenanceRunner, stackReader, logger)
+	schedulerService.SetFailureNotifier(notificationService.DispatchScheduleFailure)
 	selfUpdateService := selfupdate.NewService(cfg, appStore, jobService, auditService, notificationService, logger)
 	retentionService := retention.NewService(appStore, logger)
 	workspaceRepairer := workspacerepair.NewService(cfg)
@@ -140,6 +152,21 @@ func newApplication(parent context.Context, cfg config.Config, logger *slog.Logg
 		)
 	})
 	authService.SetSessionTerminationHook(func(termination auth.SessionTermination) {
+		// Natural browser-session expiry leaves the explicitly enrolled device
+		// grant intact. Explicit revocation and password changes revoke delivery.
+		if termination.Reason == auth.SessionTerminationLogout || termination.Reason == auth.SessionTerminationRevoked {
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 3*time.Second)
+			var err error
+			if termination.All {
+				err = pushService.RevokeAll(ctx)
+			} else {
+				err = pushService.RevokeSession(ctx, termination.SessionID)
+			}
+			cancel()
+			if err != nil {
+				logger.Warn("revoke notification device after session termination failed")
+			}
+		}
 		reason := "auth_" + string(termination.Reason)
 		if termination.All {
 			terminalService.CloseAll(reason)
@@ -157,6 +184,7 @@ func newApplication(parent context.Context, cfg config.Config, logger *slog.Logg
 	}
 	backupCapture := backup.NewNativeCapture(cfg, stackReader, appStore.Snapshot)
 	backupService := backup.NewService(cfg, jobService, backupCapture)
+	backupService.SetScheduleFailureNotifier(notificationService.DispatchScheduleFailure)
 	maintenanceRunner.ConfigureUpdateProtection(backupService)
 	backupService.SetOperationalNotifier(func(ctx context.Context, alert backup.OperationalAlert) error {
 		summary := notifications.BackupSummary{PlanID: alert.PlanID, PlanName: alert.PlanName, DestinationID: alert.DestinationID, DestinationName: alert.DestinationName}
@@ -198,6 +226,7 @@ func newApplication(parent context.Context, cfg config.Config, logger *slog.Logg
 		Maintenance:     maintenanceService,
 		MaintenanceJobs: maintenanceRunner,
 		Notifications:   notificationService,
+		Push:            pushService,
 		Schedules:       schedulerService,
 		SelfUpdate:      selfUpdateService,
 		ReadinessChecks: httpapi.DefaultReadinessChecks(cfg, appStore, workers.Context()),

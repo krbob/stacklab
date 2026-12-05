@@ -90,6 +90,22 @@ func (c *authController) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Revoke durable notification grants before committing logout. A failed
+	// revocation must not be reported as a successful logout that keeps sending
+	// private messages to this browser. The binding survives natural expiry and
+	// reauthentication; the session fallback covers an absent binding cookie.
+	if c.push != nil {
+		if binding, err := r.Cookie(pushBindingCookieName); err == nil {
+			if err := c.push.RevokeBinding(r.Context(), binding.Value); err != nil {
+				writeError(w, http.StatusInternalServerError, "internal_error", "Failed to disable this device's notifications. Retry logout.", nil)
+				return
+			}
+		}
+		if err := c.push.RevokeSession(r.Context(), cookie.Value); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal_error", "Failed to disable this device's notifications. Retry logout.", nil)
+			return
+		}
+	}
 	if err := c.auth.Logout(r.Context(), cookie.Value); err != nil {
 		if errors.Is(err, auth.ErrUnauthorized) {
 			http.SetCookie(w, c.auth.ClearSessionCookie())
@@ -102,6 +118,7 @@ func (c *authController) handleLogout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	http.SetCookie(w, c.auth.ClearSessionCookie())
+	http.SetCookie(w, c.pushBindingCookie("", true, r))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"authenticated": false,
 	})

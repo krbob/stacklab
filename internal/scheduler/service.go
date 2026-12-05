@@ -81,10 +81,11 @@ type Service struct {
 	location     *time.Location
 	pollInterval time.Duration
 
-	mu        sync.Mutex
-	persistMu sync.Mutex
-	running   map[string]bool
-	workerWG  sync.WaitGroup
+	mu            sync.Mutex
+	persistMu     sync.Mutex
+	running       map[string]bool
+	workerWG      sync.WaitGroup
+	notifyFailure func(context.Context, string, time.Time, string) error
 }
 
 func NewService(appStore *store.Store, auditService *audit.Service, runner runner, stackLister stackLister, logger *slog.Logger) *Service {
@@ -184,6 +185,7 @@ func (s *Service) loop(ctx context.Context) {
 }
 
 func (s *Service) runDueSchedules(ctx context.Context) {
+	s.deliverPendingFailures(ctx)
 	settings, err := s.loadSettings(ctx)
 	if err != nil {
 		s.logWarn("load scheduler settings failed", err)
@@ -323,9 +325,25 @@ func (s *Service) finalizeScheduledRun(ctx context.Context, scheduleKey string, 
 		state.LastResult = result
 		state.LastMessage = message
 		state.LastJobID = jobID
+		if jobID == "" && (result == "failed" || result == "skipped") {
+			state.ConsecutiveMisses++
+			if result == "failed" || state.ConsecutiveMisses >= 2 {
+				state.NotificationPending = true
+				state.NotificationReason = "admission_failed"
+				if result == "skipped" {
+					state.NotificationReason = "repeated_resource_conflict"
+				}
+				due := scheduledFor
+				state.NotificationDue = &due
+			}
+		} else {
+			state.ConsecutiveMisses = 0
+			state.NotificationPending = false
+		}
 	}); err != nil {
 		s.logWarn("persist schedule runtime result failed", err)
 	}
+	s.deliverPendingFailures(finalCtx)
 }
 
 func (s *Service) recordScheduleFailure(ctx context.Context, scheduleKey string, scheduledFor time.Time, err error) {
@@ -337,6 +355,10 @@ func (s *Service) recordScheduleFailure(ctx context.Context, scheduleKey string,
 		state.LastResult = "failed"
 		state.LastMessage = message
 		state.LastJobID = ""
+		state.NotificationPending = true
+		state.NotificationReason = "target_resolution_failed"
+		due := scheduledFor
+		state.NotificationDue = &due
 	}); persistErr != nil {
 		s.logWarn("persist schedule failure failed", persistErr)
 	}
@@ -346,6 +368,42 @@ func (s *Service) recordScheduleFailure(ctx context.Context, scheduleKey string,
 		"scheduled_for": scheduledFor.UTC().Format(time.RFC3339),
 		"message":       message,
 	})
+	s.deliverPendingFailures(finalCtx)
+}
+
+func (s *Service) SetFailureNotifier(notify func(context.Context, string, time.Time, string) error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.notifyFailure = notify
+}
+
+func (s *Service) deliverPendingFailures(ctx context.Context) {
+	s.mu.Lock()
+	notify := s.notifyFailure
+	s.mu.Unlock()
+	if notify == nil {
+		return
+	}
+	runtime, err := s.loadRuntimeState(ctx)
+	if err != nil {
+		return
+	}
+	for key, state := range map[string]scheduleRuntimeState{"update": runtime.Update, "prune": runtime.Prune} {
+		if !state.NotificationPending || state.NotificationDue == nil {
+			continue
+		}
+		callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		err := notify(callCtx, "maintenance_"+key, *state.NotificationDue, state.NotificationReason)
+		cancel()
+		if err != nil {
+			continue
+		}
+		_ = s.updateRuntime(ctx, key, func(current *scheduleRuntimeState) {
+			if current.NotificationDue != nil && current.NotificationDue.Equal(*state.NotificationDue) && current.NotificationReason == state.NotificationReason {
+				current.NotificationPending = false
+			}
+		})
+	}
 }
 
 func (s *Service) buildStatus(enabled bool, frequency Frequency, timeOfDay string, weekdays []Weekday, runtime scheduleRuntimeState, now time.Time) ScheduleStatus {

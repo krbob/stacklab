@@ -5,6 +5,10 @@ the product is heading.
 
 ## Current documents
 
+- [Notifications and mobile delivery](notifications-and-mobile-delivery.md) —
+  candidate implementation plan for reliable delivery, event policy, ntfy,
+  PWA Web Push and integration with existing hardware monitoring.
+
 - [Incoming configuration changes](git-incoming-changes.md) — reviewed Git
   downloads and explicit configuration reload for affected stacks.
 

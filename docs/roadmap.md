@@ -80,8 +80,9 @@ Implemented and exercised on Linux staging hosts:
   last-success context, retry actions, and diagnostic links;
 - host overview, Stacklab service logs, selected Docker daemon settings, and
   private registry login/logout;
-- webhook and Telegram notifications for jobs, maintenance, runtime health, and
-  Stacklab self-health events;
+- durable webhook, Telegram, ntfy and PWA Web Push notifications for job outcomes,
+  backup protection, runtime incidents, host reboot and authenticated monitoring
+  alerts, with category routing, quiet hours and delivery history;
 - a built-in, server-rendered Compose template catalog;
 - generated frontend types from `docs/api/openapi.yaml` plus CI drift checks
   against the committed contract;
@@ -149,12 +150,16 @@ of changed `main` revisions provide the soak channel between stable releases.
 
 ## Mid-Term Product Goals
 
+- [Notifications and mobile delivery](product/notifications-and-mobile-delivery.md):
+  core delivery and phone channels are implemented; validate physical-device
+  delivery and extend scoped policies, grouped summaries and incident reminders
+  as operator use establishes priorities;
 - add light internationalization groundwork, then selected translations after
   UI copy stabilizes;
-- refine runtime health alerts with per-stack exclusions, configurable
-  thresholds/cooldowns, and direct remediation links;
-- add `ntfy` or Gotify as the next self-hosted notification channel; add email
-  only when operator demand justifies its delivery and configuration cost;
+- refine runtime health alerts with expected replica counts, measured restarts,
+  configurable thresholds/cooldowns and direct remediation links;
+- evaluate Gotify or email only when operator demand justifies additional
+  channel delivery and configuration cost;
 - add optional scheduled-update config snapshot commits only when a job starts
   from a clean workspace, changes controlled files, and succeeds;
 - extend native backups with database-specific dump/restore profiles

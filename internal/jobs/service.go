@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -193,6 +194,15 @@ func (s *Service) start(ctx context.Context, stackID, action, requestedBy string
 		State:     job.State,
 		Message:   "Job started.",
 		Timestamp: now,
+	}
+	if parent != nil {
+		// Persist correlation with the source event so a backup performed as part
+		// of an update does not page separately from its parent workflow outcome.
+		metadata, err := json.Marshal(map[string]string{"parent_job_id": parent.id})
+		if err != nil {
+			return store.Job{}, err
+		}
+		initialEvent.Data = string(metadata)
 	}
 
 	resources, err := normalizeResources(stackID, requestedResources)

@@ -2,6 +2,8 @@
   "name": "Stacklab",
   "short_name": "Stacklab",
   "description": "Manage Docker Compose stacks, host health, updates, and maintenance from a host-native control panel.",
+  "id": "/",
+  "scope": "/",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#0c0906",

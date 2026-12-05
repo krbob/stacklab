@@ -89,6 +89,8 @@ Recommended environment variables:
 | `STACKLAB_ROOT` | `/opt/stacklab` | Canonical managed root |
 | `STACKLAB_DATA_DIR` | `/var/lib/stacklab` | SQLite and runtime files |
 | `STACKLAB_HTTP_ADDR` | `127.0.0.1:8080` | Bind address |
+| `STACKLAB_WEB_PUSH_SUBJECT` | `mailto:operator@example.com` | Optional Web Push sender contact; use an actual operator email or HTTPS URL |
+| `STACKLAB_PUBLIC_URL` | `https://stacklab.example.com` | Optional HTTPS identity used as the Web Push subject when no explicit subject is configured; this does not change the bind address |
 | `STACKLAB_LOG_LEVEL` | `info` | Log level |
 | `STACKLAB_HOST_PUBLIC_IP_LOOKUP_ENABLED` | `false` | Optional default for Host public IP lookup before the setting is saved in Stacklab |
 | `STACKLAB_COOKIE_SECURE` | `true` | Set the session cookie `Secure` flag for HTTPS deployments; Debian package installs enable this by default |
@@ -104,6 +106,64 @@ Recommended default binding:
 Alternative:
 
 - host private interface address when Traefik or another reverse proxy in Docker must reach the service from bridge networking
+
+## Phone Notifications
+
+For Web Push, set `STACKLAB_WEB_PUSH_SUBJECT` in
+`/etc/stacklab/stacklab.env` to your operator contact, for example
+`mailto:operator@example.com`, or set `STACKLAB_PUBLIC_URL` to your canonical
+HTTPS application URL. An explicit subject takes precedence. Restart the
+service after changing these values. If neither supplies a sender identity,
+the Notifications screen reports Web Push as unavailable until configured.
+This setting identifies the sender to the push provider; it does not expose
+the panel or change its listening address. Configure the **Application URL**
+in Notifications settings separately for links sent through ntfy or Telegram.
+
+Serve the panel over trusted HTTPS. On iOS/iPadOS 16.4 or newer, add it to the
+Home Screen, open that installed app, then enable notifications explicitly in
+Settings. The backend needs outbound HTTPS access to the browser's push
+provider. The panel can remain accessible only through LAN/VPN: a received
+notification carries its own safe text, while opening its details requires
+access to the panel and normal login. System Focus and offline delivery limits
+still apply. Validate delivery using a physical phone outside the LAN before
+depending on it for alerts.
+
+The VAPID key pair is generated once at
+`<STACKLAB_DATA_DIR>/notifications/push/vapid.json`. Preserve it across restarts
+and upgrades; the directory is private (`0700`) and the file is `0600`.
+Notification credentials and the SQLite device records also belong to private
+runtime state. Natural browser-session expiry leaves the enrolled device
+receiving alerts; explicit logout, password changes and device revocation stop
+future sends. Notification delivery history records provider acceptance, which
+does not prove that the phone displayed the message.
+
+Upgrading migrates notification tokens into private credential files and
+removes the older database settings that contained plaintext tokens. Before an
+upgrade, retain a protected backup of the complete private state. Rolling back
+to a version that predates this migration requires restoring that prior private
+state backup; copying back only the old executable does not restore its
+notification credentials. Credentials, VAPID private keys and browser
+subscriptions must never be included in exported configuration or support
+bundles.
+
+If the private VAPID key is unreadable or damaged, Stacklab keeps the panel and
+other notification channels running and reports `vapid_key_unavailable`.
+It does not replace an invalid key automatically. Stop Stacklab, restore
+`notifications/push/vapid.json` from a protected backup of this instance, or
+repair its ownership and permissions (`0700` directories, `0600` file, readable
+by the Stacklab service user), then restart. Restoring the original key preserves
+existing device subscriptions. If no valid backup exists, move the damaged file
+to protected storage while the service is stopped, then restart to generate a
+new key. Revoke the old devices and enable notifications again on every browser
+or Home Screen app; subscriptions created with the previous key cannot be used
+with the replacement.
+
+ntfy is an alternative configured in Notifications settings with a server URL,
+topic and optional token. For a self-hosted ntfy server and its native iOS app,
+configure the upstream relay and ensure the phone can reach that ntfy server
+to retrieve message content. See the [notification delivery
+plan](../product/notifications-and-mobile-delivery.md#phone-delivery-choices)
+for the native-app/PWA distinction and current provider documentation.
 
 ## Manual Tarball systemd Unit
 

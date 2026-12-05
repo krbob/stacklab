@@ -71,6 +71,12 @@ import type {
   NotificationSettingsUpdateRequest,
   NotificationTestRequest,
   NotificationTestResponse,
+  NotificationDeliveriesResponse,
+  NotificationPushCapabilities,
+  NotificationPushDeviceRequest,
+  NotificationPushDeviceResponse,
+  NotificationPushDevicesResponse,
+  NotificationPushTestResponse,
   ResolvedConfigPreviewRequest,
   ResolvedConfigResponse,
   SessionResponse,
@@ -166,6 +172,7 @@ export async function request<T>(path: string, init?: RequestInit, policy?: Requ
     throw new ApiClientError(res.status, code, message, details, requestId)
   }
 
+  if (res.status === 204) return undefined as T
   return res.json() as Promise<T>
 }
 
@@ -207,6 +214,44 @@ export function sendNotificationTest(requestBody: NotificationTestRequest): Prom
     method: 'POST',
     body: JSON.stringify(requestBody),
   })
+}
+
+export function getNotificationDeliveries(state = ''): Promise<NotificationDeliveriesResponse> {
+  const query = new URLSearchParams({ limit: '50' })
+  if (state) query.set('state', state)
+  return request(`/api/notifications/deliveries?${query}`)
+}
+
+export function retryNotificationDelivery(id: string): Promise<{ queued: boolean }> {
+  return request(`/api/notifications/deliveries/${encodeURIComponent(id)}/retry`, { method: 'POST', body: '{}' })
+}
+
+export function rotateNotificationMonitoringToken(): Promise<{ token: string }> {
+  return request('/api/settings/notifications/monitoring-token', { method: 'POST', body: '{}' })
+}
+
+export function getNotificationPushCapabilities(): Promise<NotificationPushCapabilities> {
+  return request('/api/notifications/push/capabilities')
+}
+
+export function getNotificationPushDevices(): Promise<NotificationPushDevicesResponse> {
+  return request('/api/notifications/push/devices')
+}
+
+export function registerNotificationPushDevice(body: NotificationPushDeviceRequest): Promise<NotificationPushDeviceResponse> {
+  return request('/api/notifications/push/devices', { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function revokeNotificationPushDevice(id: string): Promise<void> {
+  return request(`/api/notifications/push/devices/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+export function revokeAllNotificationPushDevices(): Promise<void> {
+  return request('/api/notifications/push/devices', { method: 'DELETE' })
+}
+
+export function testNotificationPushDevice(id: string): Promise<NotificationPushTestResponse> {
+  return request(`/api/notifications/push/devices/${encodeURIComponent(id)}/test`, { method: 'POST', body: '{}' })
 }
 
 export function getMaintenanceSchedules(): Promise<MaintenanceSchedulesResponse> {

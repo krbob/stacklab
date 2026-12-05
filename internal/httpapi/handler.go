@@ -27,6 +27,7 @@ import (
 	"stacklab/internal/maintenance"
 	"stacklab/internal/maintenancejobs"
 	"stacklab/internal/notifications"
+	"stacklab/internal/push"
 	"stacklab/internal/requestid"
 	"stacklab/internal/scheduler"
 	"stacklab/internal/selfupdate"
@@ -72,6 +73,7 @@ type Handler struct {
 	maintenance      MaintenanceReader
 	maintenanceJobs  *maintenancejobs.Service
 	notifications    NotificationsManager
+	push             *push.Service
 	schedules        SchedulerManager
 	selfUpdate       SelfUpdateManager
 	readinessChecks  []ReadinessCheck
@@ -160,6 +162,10 @@ type NotificationsManager interface {
 	GetSettings(ctx context.Context) (notifications.SettingsResponse, error)
 	UpdateSettings(ctx context.Context, request notifications.UpdateSettingsRequest) (notifications.SettingsResponse, error)
 	SendTest(ctx context.Context, request notifications.TestRequest) (notifications.TestResponse, error)
+	History(context.Context, int, string) (notifications.DeliveryHistory, error)
+	RetryDelivery(context.Context, string) (bool, error)
+	RotateMonitoringToken(context.Context) (string, error)
+	IngestMonitoring(context.Context, string, []byte) error
 }
 
 type SchedulerManager interface {
@@ -194,6 +200,7 @@ type Dependencies struct {
 	Maintenance     MaintenanceReader
 	MaintenanceJobs *maintenancejobs.Service
 	Notifications   NotificationsManager
+	Push            *push.Service
 	Schedules       SchedulerManager
 	SelfUpdate      SelfUpdateManager
 	ReadinessChecks []ReadinessCheck
@@ -228,6 +235,7 @@ func NewHandler(cfg config.Config, logger *slog.Logger, dependencies Dependencie
 		maintenance:     dependencies.Maintenance,
 		maintenanceJobs: dependencies.MaintenanceJobs,
 		notifications:   dependencies.Notifications,
+		push:            dependencies.Push,
 		schedules:       dependencies.Schedules,
 		selfUpdate:      dependencies.SelfUpdate,
 		readinessChecks: append([]ReadinessCheck(nil), dependencies.ReadinessChecks...),
@@ -301,6 +309,7 @@ func (h *Handler) registerRoutes() {
 		&stackController{Handler: h},
 		&operationsController{Handler: h},
 		&settingsController{Handler: h},
+		&notificationsController{Handler: h},
 		&backupController{Handler: h},
 	}
 	for _, controller := range controllers {

@@ -15,15 +15,18 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"stacklab/internal/hostinfo"
+	"stacklab/internal/push"
 	"stacklab/internal/stacks"
 	"stacklab/internal/store"
 )
 
 const (
-	settingsKey                  = "notifications_v2"
+	settingsKey                  = "notifications_v3"
+	v2SettingsKey                = "notifications_v2"
 	legacySettingsKey            = "notifications_webhook_v1"
 	stacklabJournalStateKey      = "notifications_stacklab_journal_state_v1"
 	runtimeHealthStateKey        = "notifications_runtime_health_state_v1"
@@ -57,23 +60,33 @@ type webhookSender func(ctx context.Context, target string, payload WebhookPaylo
 type telegramSender func(ctx context.Context, botToken, chatID, text string) error
 
 type EventToggles struct {
-	JobFailed                bool `json:"job_failed"`
-	JobSucceededWithWarnings bool `json:"job_succeeded_with_warnings"`
-	MaintenanceSucceeded     bool `json:"maintenance_succeeded"`
-	PostUpdateRecoveryFailed bool `json:"post_update_recovery_failed"`
-	StacklabServiceError     bool `json:"stacklab_service_error"`
-	RuntimeHealthDegraded    bool `json:"runtime_health_degraded"`
-	RuntimeLogErrorBurst     bool `json:"runtime_log_error_burst"`
+	JobFailed                bool  `json:"job_failed"`
+	JobSucceededWithWarnings bool  `json:"job_succeeded_with_warnings"`
+	MaintenanceSucceeded     bool  `json:"maintenance_succeeded"`
+	PostUpdateRecoveryFailed bool  `json:"post_update_recovery_failed"`
+	StacklabServiceError     bool  `json:"stacklab_service_error"`
+	RuntimeHealthDegraded    bool  `json:"runtime_health_degraded"`
+	RuntimeLogErrorBurst     bool  `json:"runtime_log_error_burst"`
+	BackupProtection         *bool `json:"backup_protection,omitempty"`
+	RuntimeHealthRecovered   *bool `json:"runtime_health_recovered,omitempty"`
+	HostRebooted             *bool `json:"host_rebooted,omitempty"`
+	MonitoringAlert          *bool `json:"monitoring_alert,omitempty"`
+	ScheduleFailed           *bool `json:"schedule_failed,omitempty"`
 }
 
 type Settings struct {
-	Events   EventToggles `json:"events"`
-	Channels Channels     `json:"channels"`
+	Events           EventToggles       `json:"events"`
+	Channels         Channels           `json:"channels"`
+	Policy           Policy             `json:"policy"`
+	Monitoring       MonitoringSettings `json:"monitoring"`
+	CredentialErrors map[string]string  `json:"-"`
 }
 
 type Channels struct {
 	Webhook  WebhookSettings  `json:"webhook"`
 	Telegram TelegramSettings `json:"telegram"`
+	Ntfy     NtfySettings     `json:"ntfy"`
+	WebPush  WebPushSettings  `json:"web_push"`
 }
 
 type WebhookSettings struct {
@@ -85,20 +98,26 @@ type TelegramSettings struct {
 	Enabled  bool   `json:"enabled"`
 	BotToken string `json:"bot_token"`
 	ChatID   string `json:"chat_id"`
+	TokenRef string `json:"token_ref,omitempty"`
 }
 
 type SettingsResponse struct {
 	// Legacy v1 webhook fields kept for backward compatibility with the current UI.
-	Enabled    bool         `json:"enabled"`
-	Configured bool         `json:"configured"`
-	WebhookURL string       `json:"webhook_url"`
-	Events     EventToggles `json:"events"`
-	Channels   ChannelsView `json:"channels"`
+	Enabled                bool           `json:"enabled"`
+	Configured             bool           `json:"configured"`
+	WebhookURL             string         `json:"webhook_url"`
+	Events                 EventToggles   `json:"events"`
+	Channels               ChannelsView   `json:"channels"`
+	Policy                 Policy         `json:"policy"`
+	Monitoring             MonitoringView `json:"monitoring"`
+	RecoveryReviewRequired bool           `json:"recovery_review_required"`
 }
 
 type ChannelsView struct {
-	Webhook  WebhookView  `json:"webhook"`
-	Telegram TelegramView `json:"telegram"`
+	Webhook  WebhookView     `json:"webhook"`
+	Telegram TelegramView    `json:"telegram"`
+	Ntfy     NtfyView        `json:"ntfy"`
+	WebPush  WebPushSettings `json:"web_push"`
 }
 
 type WebhookView struct {
@@ -116,15 +135,19 @@ type TelegramView struct {
 
 type UpdateSettingsRequest struct {
 	// Legacy v1 webhook fields kept for backward compatibility with the current UI.
-	Enabled    bool             `json:"enabled"`
-	WebhookURL string           `json:"webhook_url"`
-	Events     EventToggles     `json:"events"`
-	Channels   *ChannelsRequest `json:"channels,omitempty"`
+	Enabled    bool               `json:"enabled"`
+	WebhookURL string             `json:"webhook_url"`
+	Events     EventToggles       `json:"events"`
+	Channels   *ChannelsRequest   `json:"channels,omitempty"`
+	Policy     *Policy            `json:"policy,omitempty"`
+	Monitoring *MonitoringRequest `json:"monitoring,omitempty"`
 }
 
 type ChannelsRequest struct {
 	Webhook  *WebhookRequest  `json:"webhook,omitempty"`
 	Telegram *TelegramRequest `json:"telegram,omitempty"`
+	Ntfy     *NtfyRequest     `json:"ntfy,omitempty"`
+	WebPush  *WebPushSettings `json:"web_push,omitempty"`
 }
 
 type WebhookRequest struct {
@@ -133,9 +156,10 @@ type WebhookRequest struct {
 }
 
 type TelegramRequest struct {
-	Enabled  bool   `json:"enabled"`
-	BotToken string `json:"bot_token"`
-	ChatID   string `json:"chat_id"`
+	Enabled       bool   `json:"enabled"`
+	BotToken      string `json:"bot_token"`
+	ChatID        string `json:"chat_id"`
+	ClearBotToken bool   `json:"clear_bot_token,omitempty"`
 }
 
 type TestRequest struct {
@@ -152,6 +176,14 @@ type TestResponse struct {
 }
 
 type WebhookPayload struct {
+	EventID         string                `json:"event_id,omitempty"`
+	Category        string                `json:"category,omitempty"`
+	Severity        string                `json:"severity,omitempty"`
+	ResourceID      string                `json:"resource_id,omitempty"`
+	IncidentID      string                `json:"incident_id,omitempty"`
+	Transition      string                `json:"transition,omitempty"`
+	DetailsURL      string                `json:"details_url,omitempty"`
+	SourceKey       string                `json:"-"`
 	Backup          *BackupSummary        `json:"backup,omitempty"`
 	Event           string                `json:"event"`
 	SentAt          time.Time             `json:"sent_at"`
@@ -257,8 +289,16 @@ type Service struct {
 	logger         *slog.Logger
 	stackInspector StackInspector
 	stacklabLogs   StacklabLogReader
+	durable        *store.Store
+	push           *push.Service
+	privateDir     string
+	settingsMu     sync.Mutex
+	observationMu  sync.Mutex
+	wake           chan struct{}
+	readBootID     func() (string, error)
 	sendWebhook    webhookSender
 	sendTelegram   telegramSender
+	sendNtfy       func(context.Context, NtfySettings, WebhookPayload) error
 	readLogs       func(ctx context.Context, containerID string, since time.Time) ([]runtimeContainerLogEntry, error)
 	now            func() time.Time
 	pollInterval   time.Duration
@@ -267,10 +307,15 @@ type Service struct {
 }
 
 func NewService(settingStore Store, logger *slog.Logger) *Service {
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	return &Service{
-		store:  settingStore,
-		logger: logger,
+		store:      settingStore,
+		logger:     logger,
+		wake:       make(chan struct{}, 1),
+		readBootID: readLinuxBootID,
+		sendNtfy: func(ctx context.Context, settings NtfySettings, payload WebhookPayload) error {
+			return sendNtfyMessage(ctx, client, settings, payload)
+		},
 		sendWebhook: func(ctx context.Context, target string, payload WebhookPayload) error {
 			return sendWebhookMessage(ctx, client, target, payload)
 		},
@@ -317,7 +362,7 @@ func sendWebhookMessage(ctx context.Context, client *http.Client, target string,
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("webhook returned status %d", resp.StatusCode)
+		return responseError(resp)
 	}
 	return nil
 }
@@ -366,10 +411,7 @@ func sendTelegramMessage(ctx context.Context, client *http.Client, botToken, cha
 		return fmt.Errorf("send telegram request: %w", redactTelegramError(err, botToken))
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("telegram returned status %d", resp.StatusCode)
-	}
-	return nil
+	return telegramResponseError(resp)
 }
 
 func redactTelegramError(err error, botToken string) error {
@@ -392,6 +434,10 @@ func (s *Service) StartBackground(ctx context.Context) {
 }
 
 func (s *Service) RunBackground(ctx context.Context) {
+	if s.durable != nil {
+		s.runDurableBackground(ctx)
+		return
+	}
 	if s.stacklabLogs == nil && s.stackInspector == nil {
 		return
 	}
@@ -403,10 +449,26 @@ func (s *Service) GetSettings(ctx context.Context) (SettingsResponse, error) {
 	if err != nil {
 		return SettingsResponse{}, err
 	}
-	return settingsResponse(settings), nil
+	response := settingsResponse(settings)
+	raw, found, err := s.store.AppSetting(ctx, "notification_restore_notice_v1")
+	if err != nil {
+		return SettingsResponse{}, err
+	}
+	if found {
+		var notice struct {
+			ReviewRequired bool `json:"review_required"`
+		}
+		if err := json.Unmarshal([]byte(raw), &notice); err != nil {
+			return SettingsResponse{}, err
+		}
+		response.RecoveryReviewRequired = notice.ReviewRequired
+	}
+	return response, nil
 }
 
 func (s *Service) UpdateSettings(ctx context.Context, request UpdateSettingsRequest) (SettingsResponse, error) {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
 	settings, err := s.settingsFromUpdateRequest(ctx, request)
 	if err != nil {
 		return SettingsResponse{}, err
@@ -417,15 +479,18 @@ func (s *Service) UpdateSettings(ctx context.Context, request UpdateSettingsRequ
 	if err := s.saveSettings(ctx, settings); err != nil {
 		return SettingsResponse{}, err
 	}
-	return settingsResponse(settings), nil
+	if request.Policy != nil && request.Policy.DeliveryEnabled {
+		if err := s.store.SetAppSetting(ctx, "notification_restore_notice_v1", `{"review_required":false}`, s.now()); err != nil {
+			return SettingsResponse{}, err
+		}
+	}
+	s.signal()
+	return s.GetSettings(ctx)
 }
 
 func (s *Service) SendTest(ctx context.Context, request TestRequest) (TestResponse, error) {
 	settings, err := s.settingsFromTestRequest(ctx, request)
 	if err != nil {
-		return TestResponse{}, err
-	}
-	if err := validateSettings(settings); err != nil {
 		return TestResponse{}, err
 	}
 	payload := WebhookPayload{
@@ -438,6 +503,9 @@ func (s *Service) SendTest(ctx context.Context, request TestRequest) (TestRespon
 	if channel == "" {
 		channel = "webhook"
 	}
+	if err := validateTestChannel(settings, channel); err != nil {
+		return TestResponse{}, err
+	}
 	switch channel {
 	case "webhook":
 		if err := s.sendWebhook(ctx, settings.Channels.Webhook.URL, payload); err != nil {
@@ -445,6 +513,13 @@ func (s *Service) SendTest(ctx context.Context, request TestRequest) (TestRespon
 		}
 	case "telegram":
 		if err := s.sendTelegram(ctx, settings.Channels.Telegram.BotToken, settings.Channels.Telegram.ChatID, buildTelegramText(payload)); err != nil {
+			return TestResponse{}, err
+		}
+	case "ntfy":
+		if err := validateNtfy(settings.Channels.Ntfy, true); err != nil {
+			return TestResponse{}, err
+		}
+		if err := s.sendNtfy(ctx, settings.Channels.Ntfy, payload); err != nil {
 			return TestResponse{}, err
 		}
 	default:
@@ -464,6 +539,9 @@ func (s *Service) DispatchJobAsync(job store.Job) {
 }
 
 func (s *Service) DispatchJob(ctx context.Context, job store.Job) error {
+	if s.durable != nil {
+		return s.enqueueJob(ctx, job, "")
+	}
 	settings, err := s.loadSettings(ctx)
 	if err != nil {
 		return err
@@ -481,6 +559,9 @@ func (s *Service) DispatchJob(ctx context.Context, job store.Job) error {
 }
 
 func (s *Service) dispatchPayload(ctx context.Context, settings Settings, payload WebhookPayload) error {
+	if s.durable != nil {
+		return s.enqueuePayload(ctx, settings, payload, "")
+	}
 	var errs []error
 
 	if settings.Channels.Webhook.Enabled && settings.Channels.Webhook.URL != "" {
@@ -490,6 +571,11 @@ func (s *Service) dispatchPayload(ctx context.Context, settings Settings, payloa
 	}
 	if settings.Channels.Telegram.Enabled && settings.Channels.Telegram.BotToken != "" && settings.Channels.Telegram.ChatID != "" {
 		if err := s.sendTelegram(ctx, settings.Channels.Telegram.BotToken, settings.Channels.Telegram.ChatID, buildTelegramText(payload)); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if settings.Channels.Ntfy.Enabled {
+		if err := s.sendNtfy(ctx, settings.Channels.Ntfy, payload); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -504,6 +590,11 @@ func (s *Service) buildJobPayload(ctx context.Context, job store.Job, settings S
 	warningCount := 0
 	for _, event := range events {
 		if event.Event == "job_warning" {
+			if job.State == "succeeded" && event.Step != nil && (event.Step.Action == "pull" || event.Step.Action == "build") && strings.Contains(event.Message, "; retrying in ") {
+				// Successful bounded retries are diagnostic progress, not an
+				// unresolved warning requiring a separate phone notification.
+				continue
+			}
 			warningCount++
 		}
 	}
@@ -511,7 +602,7 @@ func (s *Service) buildJobPayload(ctx context.Context, job store.Job, settings S
 	eventType := ""
 	var postUpdate *PostUpdateSummary
 	switch {
-	case (job.State == "failed" || strings.HasPrefix(job.Action, "backup_") && job.State == "timed_out") && settings.Events.JobFailed:
+	case (job.State == "failed" || job.State == "timed_out") && settings.Events.JobFailed:
 		eventType = "job_failed"
 	case job.State == "succeeded":
 		if job.Action == "update_stacks" && settings.Events.PostUpdateRecoveryFailed {
@@ -587,6 +678,12 @@ func (s *Service) loadSettings(ctx context.Context) (Settings, error) {
 		return Settings{}, err
 	}
 	if !ok {
+		raw, ok, err = s.store.AppSetting(ctx, v2SettingsKey)
+		if err != nil {
+			return Settings{}, err
+		}
+	}
+	if !ok {
 		raw, ok, err = s.store.AppSetting(ctx, legacySettingsKey)
 		if err != nil {
 			return Settings{}, err
@@ -597,23 +694,31 @@ func (s *Service) loadSettings(ctx context.Context) (Settings, error) {
 	}
 
 	type persistedCompat struct {
-		Enabled    *bool        `json:"enabled"`
-		WebhookURL string       `json:"webhook_url"`
-		Events     EventToggles `json:"events"`
-		Channels   Channels     `json:"channels"`
+		Enabled    *bool              `json:"enabled"`
+		WebhookURL string             `json:"webhook_url"`
+		Events     EventToggles       `json:"events"`
+		Channels   Channels           `json:"channels"`
+		Policy     *Policy            `json:"policy"`
+		Monitoring MonitoringSettings `json:"monitoring"`
 	}
 
 	compat := persistedCompat{
 		Events:   defaultSettings().Events,
 		Channels: defaultSettings().Channels,
 	}
+	compat.Events.BackupProtection = nil
 	if err := json.Unmarshal([]byte(raw), &compat); err != nil {
-		return Settings{}, fmt.Errorf("parse notification settings: %w", err)
+		return Settings{}, fmt.Errorf("%w: malformed JSON", errStoredSettings)
 	}
 
 	settings := defaultSettings()
 	settings.Events = compat.Events
 	settings.Channels = compat.Channels
+	settings.Monitoring = compat.Monitoring
+	if compat.Policy != nil {
+		settings.Policy = *compat.Policy
+	}
+	normalizeNewEvents(&settings.Events)
 	if compat.Enabled != nil {
 		settings.Channels.Webhook.Enabled = *compat.Enabled
 	}
@@ -623,19 +728,43 @@ func (s *Service) loadSettings(ctx context.Context) (Settings, error) {
 	settings.Channels.Webhook.URL = strings.TrimSpace(settings.Channels.Webhook.URL)
 	settings.Channels.Telegram.BotToken = strings.TrimSpace(settings.Channels.Telegram.BotToken)
 	settings.Channels.Telegram.ChatID = strings.TrimSpace(settings.Channels.Telegram.ChatID)
+	settings.CredentialErrors = map[string]string{}
+	if settings.Channels.Telegram.TokenRef != "" {
+		settings.Channels.Telegram.BotToken, err = s.readSecret(settings.Channels.Telegram.TokenRef)
+		if err != nil {
+			settings.Channels.Telegram.BotToken = ""
+			settings.CredentialErrors["telegram"] = "credential_unavailable"
+		}
+	}
+	if settings.Channels.Ntfy.TokenRef != "" {
+		settings.Channels.Ntfy.AccessToken, err = s.readSecret(settings.Channels.Ntfy.TokenRef)
+		if err != nil {
+			settings.Channels.Ntfy.AccessToken = ""
+			settings.CredentialErrors["ntfy"] = "credential_unavailable"
+		}
+	}
+	if err := validatePolicy(settings.Policy); err != nil {
+		return Settings{}, fmt.Errorf("%w: invalid policy", errStoredSettings)
+	}
 	return settings, nil
 }
 
 func (s *Service) saveSettings(ctx context.Context, settings Settings) error {
-	payload, err := json.Marshal(settings)
+	payload, err := s.encodeSettings(settings)
 	if err != nil {
 		return fmt.Errorf("marshal notification settings: %w", err)
+	}
+	if durable, ok := s.store.(interface {
+		SaveNotificationSettings(context.Context, string, time.Time) error
+	}); ok && s.privateDir != "" {
+		return durable.SaveNotificationSettings(ctx, string(payload), s.now())
 	}
 	return s.store.SetAppSetting(ctx, settingsKey, string(payload), s.now())
 }
 
 func defaultSettings() Settings {
 	return Settings{
+		Policy: defaultPolicy(),
 		Events: EventToggles{
 			JobFailed:                true,
 			JobSucceededWithWarnings: true,
@@ -644,6 +773,11 @@ func defaultSettings() Settings {
 			StacklabServiceError:     false,
 			RuntimeHealthDegraded:    false,
 			RuntimeLogErrorBurst:     false,
+			BackupProtection:         boolPtr(true),
+			RuntimeHealthRecovered:   boolPtr(false),
+			HostRebooted:             boolPtr(false),
+			MonitoringAlert:          boolPtr(false),
+			ScheduleFailed:           boolPtr(false),
 		},
 		Channels: Channels{
 			Webhook: WebhookSettings{
@@ -665,7 +799,11 @@ func settingsResponse(settings Settings) SettingsResponse {
 		Configured: settings.Channels.Webhook.URL != "",
 		WebhookURL: settings.Channels.Webhook.URL,
 		Events:     settings.Events,
+		Policy:     settings.Policy,
+		Monitoring: MonitoringView{Enabled: settings.Monitoring.Enabled, Host: settings.Monitoring.Host, TokenConfigured: settings.Monitoring.TokenHash != ""},
 		Channels: ChannelsView{
+			Ntfy:    NtfyView{Enabled: settings.Channels.Ntfy.Enabled, Configured: settings.Channels.Ntfy.ServerURL != "" && settings.Channels.Ntfy.Topic != "" && settings.CredentialErrors["ntfy"] == "", ServerURL: settings.Channels.Ntfy.ServerURL, Topic: settings.Channels.Ntfy.Topic, AccessTokenConfigured: settings.Channels.Ntfy.AccessToken != ""},
+			WebPush: settings.Channels.WebPush,
 			Webhook: WebhookView{
 				Enabled:    settings.Channels.Webhook.Enabled,
 				Configured: settings.Channels.Webhook.URL != "",
@@ -682,6 +820,15 @@ func settingsResponse(settings Settings) SettingsResponse {
 }
 
 func validateSettings(settings Settings) error {
+	if err := validatePolicy(settings.Policy); err != nil {
+		return err
+	}
+	if err := validateNtfy(settings.Channels.Ntfy, false); err != nil {
+		return err
+	}
+	if len(settings.Monitoring.Host) > 255 || strings.ContainsAny(settings.Monitoring.Host, "\r\n") {
+		return fmt.Errorf("%w: invalid monitoring host", ErrInvalidConfig)
+	}
 	webhook := settings.Channels.Webhook
 	if webhook.Enabled || strings.TrimSpace(webhook.URL) != "" {
 		if strings.TrimSpace(webhook.URL) == "" {
@@ -698,7 +845,7 @@ func validateSettings(settings Settings) error {
 
 	telegram := settings.Channels.Telegram
 	if telegram.Enabled || telegram.BotToken != "" || telegram.ChatID != "" {
-		if telegram.BotToken == "" {
+		if telegram.BotToken == "" && telegram.TokenRef == "" {
 			return fmt.Errorf("%w: telegram bot_token is required", ErrInvalidConfig)
 		}
 		if telegram.ChatID == "" {
@@ -747,7 +894,14 @@ func (s *Service) settingsFromUpdateRequest(ctx context.Context, request UpdateS
 	if err != nil {
 		return Settings{}, err
 	}
-	settings.Events = request.Events
+	settings.Events = mergeEvents(settings.Events, request.Events)
+	if request.Policy != nil {
+		settings.Policy = *request.Policy
+	}
+	if request.Monitoring != nil {
+		settings.Monitoring.Enabled = request.Monitoring.Enabled
+		settings.Monitoring.Host = strings.TrimSpace(request.Monitoring.Host)
+	}
 	if request.Channels == nil {
 		settings.Channels.Webhook = WebhookSettings{
 			Enabled: request.Enabled,
@@ -762,11 +916,34 @@ func (s *Service) settingsFromUpdateRequest(ctx context.Context, request UpdateS
 		}
 	}
 	if request.Channels.Telegram != nil {
-		settings.Channels.Telegram = TelegramSettings{
-			Enabled:  request.Channels.Telegram.Enabled,
-			BotToken: strings.TrimSpace(request.Channels.Telegram.BotToken),
-			ChatID:   strings.TrimSpace(request.Channels.Telegram.ChatID),
+		r := request.Channels.Telegram
+		settings.Channels.Telegram.Enabled = r.Enabled
+		settings.Channels.Telegram.ChatID = strings.TrimSpace(r.ChatID)
+		if r.ClearBotToken {
+			settings.Channels.Telegram.BotToken = ""
+			settings.Channels.Telegram.TokenRef = ""
+			delete(settings.CredentialErrors, "telegram")
+		} else if strings.TrimSpace(r.BotToken) != "" {
+			settings.Channels.Telegram.BotToken = strings.TrimSpace(r.BotToken)
+			delete(settings.CredentialErrors, "telegram")
 		}
+	}
+	if request.Channels.Ntfy != nil {
+		r := request.Channels.Ntfy
+		settings.Channels.Ntfy.Enabled = r.Enabled
+		settings.Channels.Ntfy.ServerURL = strings.TrimRight(strings.TrimSpace(r.ServerURL), "/")
+		settings.Channels.Ntfy.Topic = strings.TrimSpace(r.Topic)
+		if r.ClearAccessToken {
+			settings.Channels.Ntfy.AccessToken = ""
+			settings.Channels.Ntfy.TokenRef = ""
+			delete(settings.CredentialErrors, "ntfy")
+		} else if strings.TrimSpace(r.AccessToken) != "" {
+			settings.Channels.Ntfy.AccessToken = strings.TrimSpace(r.AccessToken)
+			delete(settings.CredentialErrors, "ntfy")
+		}
+	}
+	if request.Channels.WebPush != nil {
+		settings.Channels.WebPush = *request.Channels.WebPush
 	}
 	return settings, nil
 }
@@ -786,14 +963,21 @@ func (s *Service) inspectPostUpdateFailures(ctx context.Context, job store.Job) 
 	}
 
 	targets := map[string]struct{}{}
+	inactive := map[string]bool{}
 	if job.Workflow != nil {
 		for _, step := range job.Workflow.Steps {
-			if step.TargetStackID != "" {
+			if step.Action == "preserve_inactive" || step.Action == "skip" {
+				inactive[step.TargetStackID] = true
+			}
+			if step.TargetStackID != "" && (step.Action == "up" || step.Action == "verify_after") && step.State != "skipped" {
 				targets[step.TargetStackID] = struct{}{}
 			}
 		}
 	}
-	if len(targets) == 0 && job.StackID != "" {
+	for id := range inactive {
+		delete(targets, id)
+	}
+	if len(targets) == 0 && job.StackID != "" && !inactive[job.StackID] && job.Workflow == nil {
 		targets[job.StackID] = struct{}{}
 	}
 	if len(targets) == 0 {
@@ -899,6 +1083,9 @@ func buildTelegramText(payload WebhookPayload) string {
 }
 
 func hasConfiguredNotificationChannel(settings Settings) bool {
+	if settings.Channels.WebPush.Enabled || settings.Channels.Ntfy.Enabled {
+		return true
+	}
 	if settings.Channels.Webhook.Enabled && settings.Channels.Webhook.URL != "" {
 		return true
 	}

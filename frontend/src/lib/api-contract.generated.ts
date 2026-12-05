@@ -224,6 +224,10 @@ export interface paths {
   "/host/stacklab-logs": {
     get: operations["getStacklabLogs"];
   };
+  "/integrations/alertmanager/events": {
+    /** @description Accept a bounded Alertmanager webhook (maximum 256 KiB) from the configured host. Successful acceptance is persisted before returning. */
+    post: operations["ingestNotificationMonitoringEvents"];
+  };
   "/jobs/{jobId}": {
     get: operations["getJob"];
     parameters: {
@@ -301,6 +305,41 @@ export interface paths {
     /** @description Optional Prometheus scrape endpoint on the main HTTP listener. Enabled by STACKLAB_METRICS_TOKEN_FILE, with a dedicated read-only bearer token. Browser sessions do not grant access. Scrapes do not contribute to HTTP activity counters. */
     get: operations["getPrometheusMetrics"];
   };
+  "/notifications/deliveries": {
+    get: operations["getNotificationDeliveries"];
+  };
+  "/notifications/deliveries/{id}/retry": {
+    post: operations["retryNotificationDelivery"];
+    parameters: {
+      path: {
+        id: string;
+      };
+    };
+  };
+  "/notifications/push/capabilities": {
+    get: operations["getNotificationPushCapabilities"];
+  };
+  "/notifications/push/devices": {
+    get: operations["getNotificationPushDevices"];
+    post: operations["registerNotificationPushDevice"];
+    delete: operations["revokeAllNotificationPushDevices"];
+  };
+  "/notifications/push/devices/{id}": {
+    delete: operations["revokeNotificationPushDevice"];
+    parameters: {
+      path: {
+        id: string;
+      };
+    };
+  };
+  "/notifications/push/devices/{id}/test": {
+    post: operations["testNotificationPushDevice"];
+    parameters: {
+      path: {
+        id: string;
+      };
+    };
+  };
   "/ready": {
     get: operations["getReadiness"];
   };
@@ -322,6 +361,9 @@ export interface paths {
   "/settings/notifications": {
     get: operations["getNotificationSettings"];
     put: operations["updateNotificationSettings"];
+  };
+  "/settings/notifications/monitoring-token": {
+    post: operations["rotateNotificationMonitoringToken"];
   };
   "/settings/notifications/test": {
     post: operations["sendNotificationTest"];
@@ -2185,36 +2227,220 @@ export interface components {
       };
       features: components["schemas"]["FeatureFlags"];
     };
+    /** @enum {string} */
+    NotificationCategory: "jobs" | "updates" | "backups" | "runtime" | "host" | "monitoring" | "stacklab" | "schedules";
     NotificationChannelsRequest: {
+      ntfy?: components["schemas"]["NotificationNtfyChannelRequest"];
       telegram?: components["schemas"]["NotificationTelegramChannelRequest"];
+      web_push?: components["schemas"]["NotificationWebPushChannel"];
       webhook?: components["schemas"]["NotificationWebhookChannelRequest"];
     };
     NotificationChannelsResponse: {
+      ntfy?: components["schemas"]["NotificationNtfyChannel"];
       telegram: components["schemas"]["NotificationTelegramChannel"];
+      web_push?: components["schemas"]["NotificationWebPushChannel"];
       webhook: components["schemas"]["NotificationWebhookChannel"];
     };
+    /** @enum {string} */
+    NotificationChannelType: "webhook" | "telegram" | "ntfy" | "web_push";
+    NotificationDeliveriesResponse: {
+      items: components["schemas"]["NotificationDelivery"][];
+      stats: {
+        accepted: number;
+        failed: number;
+        /** Format: date-time */
+        oldest_pending_at?: string;
+        pending: number;
+      };
+    };
+    NotificationDelivery: {
+      attempts: number;
+      category: string;
+      channel: components["schemas"]["NotificationChannelType"];
+      /** Format: date-time */
+      created_at: string;
+      /** Format: date-time */
+      deadline?: string;
+      event: string;
+      event_id: string;
+      id: string;
+      job_id?: string;
+      last_error?: string;
+      /** Format: date-time */
+      next_attempt_at?: string;
+      /** Format: date-time */
+      occurred_at: string;
+      resource_id?: string;
+      severity: components["schemas"]["NotificationSeverity"];
+      state: string;
+      summary: string;
+      target_id: string;
+    };
     NotificationEventToggles: {
+      backup_protection?: boolean;
+      host_rebooted?: boolean;
       job_failed: boolean;
       job_succeeded_with_warnings: boolean;
       maintenance_succeeded: boolean;
+      monitoring_alert?: boolean;
       post_update_recovery_failed: boolean;
       runtime_health_degraded: boolean;
+      runtime_health_recovered?: boolean;
       runtime_log_error_burst: boolean;
+      schedule_failed?: boolean;
       stacklab_service_error: boolean;
     };
     NotificationEventTogglesRequest: {
+      backup_protection?: boolean;
+      host_rebooted?: boolean;
       job_failed: boolean;
       job_succeeded_with_warnings: boolean;
       maintenance_succeeded: boolean;
+      monitoring_alert?: boolean;
       post_update_recovery_failed?: boolean;
       runtime_health_degraded?: boolean;
+      runtime_health_recovered?: boolean;
       runtime_log_error_burst?: boolean;
+      schedule_failed?: boolean;
       stacklab_service_error?: boolean;
+    };
+    NotificationMonitoring: {
+      enabled: boolean;
+      host?: string;
+      token_configured: boolean;
+    };
+    NotificationMonitoringRequest: {
+      enabled: boolean;
+      host?: string;
+    };
+    NotificationMonitoringTokenResponse: {
+      token: string;
+    };
+    NotificationMonitoringWebhook: {
+      alerts: ({
+          annotations?: {
+            [key: string]: string;
+          };
+          /** Format: date-time */
+          endsAt?: string;
+          fingerprint: string;
+          generatorURL?: string;
+          labels: {
+            [key: string]: string;
+          };
+          /** Format: date-time */
+          startsAt: string;
+          /** @enum {string} */
+          status: "firing" | "resolved";
+        })[];
+      commonAnnotations?: {
+        [key: string]: string;
+      };
+      commonLabels?: {
+        [key: string]: string;
+      };
+      externalURL?: string;
+      groupKey?: string;
+      groupLabels?: {
+        [key: string]: string;
+      };
+      receiver?: string;
+      status?: string;
+      truncatedAlerts?: number;
+      version: string;
+    };
+    NotificationNtfyChannel: {
+      access_token_configured: boolean;
+      configured: boolean;
+      enabled: boolean;
+      server_url: string;
+      topic: string;
+    };
+    NotificationNtfyChannelRequest: {
+      /** @description Empty or omitted preserves the configured token. */
+      access_token?: string;
+      clear_access_token?: boolean;
+      enabled: boolean;
+      server_url: string;
+      topic: string;
+    };
+    NotificationPolicy: {
+      application_url: string;
+      delivery_enabled: boolean;
+      excluded_stack_ids: string[];
+      minimum_severity: components["schemas"]["NotificationSeverity"];
+      /** Format: date-time */
+      muted_until?: string;
+      /** @enum {string} */
+      privacy: "summary" | "minimal";
+      quiet_hours: components["schemas"]["NotificationQuietHours"];
+      routes: components["schemas"]["NotificationRoute"][];
+    };
+    NotificationPushCapabilities: {
+      enabled: boolean;
+      public_key?: string;
+      reason?: string;
+      supported: boolean;
+    };
+    NotificationPushDevice: {
+      /** Format: date-time */
+      created_at: string;
+      id: string;
+      last_error?: string;
+      /** Format: date-time */
+      last_seen_at: string;
+      /** Format: date-time */
+      last_success_at?: string;
+      name: string;
+      revoked: boolean;
+    };
+    NotificationPushDeviceRequest: {
+      name: string;
+      /** @description Refresh an existing active enrollment without reviving a revoked device. */
+      refresh_only?: boolean;
+      subscription: {
+        /** Format: uri */
+        endpoint: string;
+        keys: {
+          auth: string;
+          p256dh: string;
+        };
+      };
+    };
+    NotificationPushDeviceResponse: {
+      device: components["schemas"]["NotificationPushDevice"];
+    };
+    NotificationPushDevicesResponse: {
+      items: components["schemas"]["NotificationPushDevice"][];
+    };
+    NotificationPushTestResponse: {
+      code?: string;
+      retry_after_seconds?: number;
+      /** @enum {string} */
+      status: "accepted" | "retry" | "permanent" | "revoked" | "expired";
+    };
+    NotificationQuietHours: {
+      allow_critical: boolean;
+      enabled: boolean;
+      end: string;
+      start: string;
+      timezone: string;
+    };
+    NotificationRetryResponse: {
+      queued: boolean;
+    };
+    NotificationRoute: {
+      category: components["schemas"]["NotificationCategory"];
+      channels: components["schemas"]["NotificationChannelType"][];
+      minimum_severity: components["schemas"]["NotificationSeverity"];
+      recovery: boolean;
     };
     NotificationSettingsRequest: {
       channels?: components["schemas"]["NotificationChannelsRequest"];
       enabled?: boolean;
       events: components["schemas"]["NotificationEventTogglesRequest"];
+      monitoring?: components["schemas"]["NotificationMonitoringRequest"];
+      policy?: components["schemas"]["NotificationPolicy"];
       webhook_url?: string;
     } & ({
       enabled: boolean;
@@ -2227,8 +2453,13 @@ export interface components {
       configured: boolean;
       enabled: boolean;
       events: components["schemas"]["NotificationEventToggles"];
+      monitoring?: components["schemas"]["NotificationMonitoring"];
+      policy?: components["schemas"]["NotificationPolicy"];
+      recovery_review_required?: boolean;
       webhook_url: string;
     };
+    /** @enum {string} */
+    NotificationSeverity: "info" | "warning" | "error" | "critical";
     NotificationTelegramChannel: {
       bot_token_configured: boolean;
       chat_id: string;
@@ -2238,6 +2469,7 @@ export interface components {
     NotificationTelegramChannelRequest: {
       bot_token: string;
       chat_id: string;
+      clear_bot_token?: boolean;
       enabled: boolean;
     };
     NotificationTestRequest: ({
@@ -2245,7 +2477,7 @@ export interface components {
        * @default webhook
        * @enum {string}
        */
-      channel?: "webhook" | "telegram";
+      channel?: "webhook" | "telegram" | "ntfy";
       channels?: components["schemas"]["NotificationChannelsRequest"];
       enabled?: boolean;
       events: components["schemas"]["NotificationEventTogglesRequest"];
@@ -2258,7 +2490,7 @@ export interface components {
     });
     NotificationTestResponse: {
       /** @enum {string} */
-      channel: "webhook" | "telegram";
+      channel: "webhook" | "telegram" | "ntfy";
       sent: boolean;
     };
     NotificationWebhookChannel: {
@@ -2269,6 +2501,9 @@ export interface components {
     NotificationWebhookChannelRequest: {
       enabled: boolean;
       url: string;
+    };
+    NotificationWebPushChannel: {
+      enabled: boolean;
     };
     PortMapping: {
       protocol: string;
@@ -4617,6 +4852,34 @@ export interface operations {
       401: components["responses"]["ErrorUnauthorized"];
     };
   };
+  /** @description Accept a bounded Alertmanager webhook (maximum 256 KiB) from the configured host. Successful acceptance is persisted before returning. */
+  ingestNotificationMonitoringEvents: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NotificationMonitoringWebhook"];
+      };
+    };
+    responses: {
+      /** @description Monitoring events accepted durably. */
+      202: {
+        content: {
+          "application/json": {
+            accepted: boolean;
+          };
+        };
+      };
+      400: components["responses"]["ErrorValidationFailed"];
+      401: components["responses"]["ErrorUnauthorized"];
+      /** @description Monitoring payload exceeds the configured size limit. */
+      413: {
+        content: never;
+      };
+      /** @description Monitoring ingestion is unavailable. */
+      503: {
+        content: never;
+      };
+    };
+  };
   getJob: {
     parameters: {
       path: {
@@ -5041,6 +5304,124 @@ export interface operations {
       };
     };
   };
+  getNotificationDeliveries: {
+    parameters: {
+      query?: {
+        limit?: number;
+        state?: string;
+      };
+    };
+    responses: {
+      /** @description Recent notification deliveries without provider secrets. */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationDeliveriesResponse"];
+        };
+      };
+      401: components["responses"]["ErrorUnauthorized"];
+    };
+  };
+  retryNotificationDelivery: {
+    parameters: {
+      path: {
+        id: string;
+      };
+    };
+    responses: {
+      /** @description Eligible delivery queued under current policy. */
+      202: {
+        content: {
+          "application/json": components["schemas"]["NotificationRetryResponse"];
+        };
+      };
+      401: components["responses"]["ErrorUnauthorized"];
+      /** @description Delivery is no longer eligible for retry. */
+      409: {
+        content: never;
+      };
+    };
+  };
+  getNotificationPushCapabilities: {
+    responses: {
+      /** @description Server push capability and public VAPID key. */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationPushCapabilities"];
+        };
+      };
+      401: components["responses"]["ErrorUnauthorized"];
+    };
+  };
+  getNotificationPushDevices: {
+    responses: {
+      /** @description Registered devices without endpoint or key material. */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationPushDevicesResponse"];
+        };
+      };
+      401: components["responses"]["ErrorUnauthorized"];
+    };
+  };
+  registerNotificationPushDevice: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["NotificationPushDeviceRequest"];
+      };
+    };
+    responses: {
+      /** @description Device enrolled or active binding refreshed. */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationPushDeviceResponse"];
+        };
+      };
+      401: components["responses"]["ErrorUnauthorized"];
+      /** @description Existing enrollment cannot be refreshed. */
+      410: {
+        content: never;
+      };
+    };
+  };
+  revokeAllNotificationPushDevices: {
+    responses: {
+      /** @description All PWA notification devices revoked. */
+      204: {
+        content: never;
+      };
+      401: components["responses"]["ErrorUnauthorized"];
+    };
+  };
+  revokeNotificationPushDevice: {
+    parameters: {
+      path: {
+        id: string;
+      };
+    };
+    responses: {
+      /** @description Device revoked. */
+      204: {
+        content: never;
+      };
+      401: components["responses"]["ErrorUnauthorized"];
+    };
+  };
+  testNotificationPushDevice: {
+    parameters: {
+      path: {
+        id: string;
+      };
+    };
+    responses: {
+      /** @description Provider result; acceptance is not a display receipt. */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationPushTestResponse"];
+        };
+      };
+      401: components["responses"]["ErrorUnauthorized"];
+    };
+  };
   getReadiness: {
     responses: {
       /** @description Service and required component readiness. */
@@ -5141,7 +5522,7 @@ export interface operations {
   };
   getNotificationSettings: {
     responses: {
-      /** @description Current webhook notification settings. */
+      /** @description Current notification channels, events and delivery policy. */
       200: {
         content: {
           "application/json": components["schemas"]["NotificationSettingsResponse"];
@@ -5167,6 +5548,17 @@ export interface operations {
       401: components["responses"]["ErrorUnauthorized"];
     };
   };
+  rotateNotificationMonitoringToken: {
+    responses: {
+      /** @description New ingest credential; shown only once. */
+      200: {
+        content: {
+          "application/json": components["schemas"]["NotificationMonitoringTokenResponse"];
+        };
+      };
+      401: components["responses"]["ErrorUnauthorized"];
+    };
+  };
   sendNotificationTest: {
     requestBody: {
       content: {
@@ -5174,7 +5566,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Test notification delivered. */
+      /** @description Test notification accepted by the provider. */
       200: {
         content: {
           "application/json": components["schemas"]["NotificationTestResponse"];

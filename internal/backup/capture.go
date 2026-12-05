@@ -616,6 +616,22 @@ func (c *NativeCapture) prepareState(ctx context.Context, stagingDir string, bud
 		cleanup()
 		return "", nil, 0, err
 	}
+	// This marker exists only in the captured state. Restoring private-state
+	// requires an explicit notification review and fresh device authorization,
+	// including when /etc/machine-id did not change.
+	const notificationRestoreMarker = "Review notification channels and re-enroll push devices after restoring this state.\n"
+	remaining -= int64(len(notificationRestoreMarker))
+	if remaining < 0 {
+		cleanup()
+		return "", nil, 0, errors.New("state recovery marker exceeds staging budget")
+	}
+	if err = os.MkdirAll(filepath.Join(path, "private-state"), 0700); err == nil {
+		err = os.WriteFile(filepath.Join(path, "private-state", "notification-restore-required"), []byte(notificationRestoreMarker), 0600)
+	}
+	if err != nil {
+		cleanup()
+		return "", nil, 0, err
+	}
 	serviceConfig := c.serviceConfigPath
 	if serviceConfig == "" {
 		serviceConfig = "/etc/stacklab/stacklab.env"

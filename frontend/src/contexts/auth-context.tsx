@@ -4,6 +4,7 @@ import { useNavigate, useLocation } from 'react-router-dom'
 
 import * as api from '@/lib/api-client'
 import type { SessionResponse } from '@/lib/api-types'
+import { forgetBrowserPushSubscription, refreshExistingPushEnrollment } from '@/lib/web-push'
 
 interface AuthState {
   status: 'loading' | 'authenticated' | 'unauthenticated'
@@ -61,12 +62,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [checkSession])
 
+  useEffect(() => {
+    if (state.status === 'authenticated') void refreshExistingPushEnrollment().catch(() => {})
+  }, [state.status])
+
   const login = useCallback(async (password: string) => {
     await api.login(password)
     const session = await api.getSession()
     setState({ status: 'authenticated', session })
-    const from = location.state?.from?.pathname ?? '/stacks'
-    navigate(from, { replace: true })
+    const requested = location.state?.from
+    const pathname = typeof requested?.pathname === 'string' && requested.pathname.startsWith('/') && !requested.pathname.startsWith('//') && !Array.from(requested.pathname as string).some((char) => char === '\\' || char.charCodeAt(0) <= 32) ? requested.pathname : '/stacks'
+    const search = typeof requested?.search === 'string' && requested.search.startsWith('?') ? requested.search : ''
+    navigate(pathname + search, { replace: true })
   }, [navigate, location.state])
 
   const logout = useCallback(async () => {
@@ -75,6 +82,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch (error) {
       if (!(error instanceof api.ApiClientError) || error.status !== 401) throw error
     }
+    void forgetBrowserPushSubscription()
     clearGitSync()
     setState({ status: 'unauthenticated', session: null })
     navigate('/login', { replace: true })

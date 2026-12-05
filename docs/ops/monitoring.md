@@ -422,7 +422,8 @@ health is still a successful read, not a discarded sample.
 On Debian/Ubuntu install `smartmontools`. The optional `nvme-cli`, `pciutils` and
 `btrfs-progs` packages are useful for later diagnosis. `smartd` is independent of
 this collector and is not required; leave its notification policy under the
-operator's control. The bundled service itself sends no notifications.
+operator's control. The collector itself sends no notifications; optional
+Alertmanager delivery into Stacklab is described below.
 
 Install from a release package as root (for a tarball, replace
 `/usr/lib/stacklab/monitoring` with its extracted `monitoring` directory):
@@ -488,3 +489,70 @@ are current states; endurance is a manufacturer estimate, not free disk space.
 For rollback, set `hardware_monitoring` back to `false`, reapply setup, then stop
 and disable `stacklab-hardware-metrics.timer`. Keep earlier monitoring config
 backups and collected history; do not reset the kernel or disk counters.
+
+## Optional Alertmanager Delivery To Stacklab
+
+Enable monitoring notifications in Settings → Notifications, set the exact
+`host` label used above and generate the ingest token. Store that token outside
+Git in a file readable only by Alertmanager, then mount it read-only at
+`/run/secrets/stacklab-notification-token`. This credential is separate from
+`/metrics` authentication. Rotation invalidates the old token.
+
+Merge this fragment into the existing Alertmanager configuration, preserving
+its default receiver and other routes. Replace `server` and the Stacklab origin
+with values reachable from Alertmanager. `existing-default` names the receiver
+already configured on your installation.
+
+```yaml
+route:
+  receiver: existing-default
+  routes:
+    - receiver: stacklab
+      matchers:
+        - 'stacklab_monitoring="true"'
+        - 'host="server"'
+      group_by: [host, alertname, instance, device, mountpoint]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 6h
+
+receivers:
+  - name: stacklab
+    webhook_configs:
+      - url: https://stacklab.example/api/integrations/alertmanager/events
+        send_resolved: true
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /run/secrets/stacklab-notification-token
+```
+
+Validate the merged file with `amtool check-config` and check its reload result.
+If Prometheus is not already connected to Alertmanager, add its reachable
+address under Prometheus `alerting.alertmanagers` and validate that file too.
+Receiver/authentication fields follow the
+[Alertmanager configuration reference](https://prometheus.io/docs/alerting/latest/configuration/).
+The Stacklab setup script does not create an Alertmanager container, secret
+mount or route automatically.
+
+The receiver requires `host` and `stacklab_monitoring="true"`, accepts known
+bundled alert names, rejects truncated payloads and permits at most 100 alerts
+per request. Keep resource grouping small enough for that limit. Unknown rule
+names are ignored; `StacklabJobFailures` is owned by native job notifications.
+Repeated firing webhooks use the same source occurrence and do not send a new
+push for every Alertmanager repeat interval. Recovery goes only to targets with
+provider-accepted or in-flight firing attempts that remain enabled by current
+policy. In-flight requests cannot be recalled or strictly ordered against
+recovery; conservative selection can send recovery even if firing later fails.
+
+Test a controlled firing/resolved pair, check delivery history and confirm the
+notification on the device. Provider acceptance does not prove display. A
+resolved rule reports that it stopped firing; missing evidence must not be
+interpreted as a healthy disk.
+
+Configure a separate receiver and availability/dead-man check **outside this
+host** for Stacklab or total-host outages. A webhook back to stopped Stacklab
+cannot report its outage, and local Alertmanager stops with its host. The
+backup-protection heartbeat measures fresh usable copies, so keep it separate
+from process availability. No live monitoring configuration is deployed by
+writing this documentation.

@@ -1299,6 +1299,7 @@ func (s *Store) PruneOperationalData(ctx context.Context, now time.Time, policy 
 		tx,
 		`DELETE FROM job_events
 		 WHERE timestamp < ?
+		   AND NOT EXISTS (SELECT 1 FROM notification_sources WHERE notification_sources.job_id = job_events.job_id AND processed_at IS NULL)
 		   AND job_id NOT IN (
 			 SELECT id FROM jobs WHERE state IN ('queued', 'running', 'cancel_requested')
 		   )`,
@@ -1318,6 +1319,7 @@ func (s *Store) PruneOperationalData(ctx context.Context, now time.Time, policy 
 			 FROM jobs
 			 WHERE state NOT IN ('queued', 'running', 'cancel_requested')
 			   AND COALESCE(finished_at, requested_at) < ?
+			   AND NOT EXISTS (SELECT 1 FROM notification_sources WHERE notification_sources.job_id = jobs.id AND processed_at IS NULL)
 			   AND NOT EXISTS (
 				   SELECT 1
 				   FROM audit_entries
@@ -1339,6 +1341,7 @@ func (s *Store) PruneOperationalData(ctx context.Context, now time.Time, policy 
 		`DELETE FROM jobs
 		 WHERE state NOT IN ('queued', 'running', 'cancel_requested')
 		   AND COALESCE(finished_at, requested_at) < ?
+		   AND NOT EXISTS (SELECT 1 FROM notification_sources WHERE notification_sources.job_id = jobs.id AND processed_at IS NULL)
 		   AND NOT EXISTS (
 			   SELECT 1
 			   FROM audit_entries

@@ -717,6 +717,7 @@ func TestValidateSettings(t *testing.T) {
 	t.Parallel()
 
 	valid := Settings{
+		Policy: defaultPolicy(),
 		Channels: Channels{
 			Webhook: WebhookSettings{
 				Enabled: true,
@@ -736,6 +737,7 @@ func TestValidateSettings(t *testing.T) {
 		{Channels: Channels{Telegram: TelegramSettings{Enabled: true, BotToken: "bot:token", ChatID: ""}}},
 	}
 	for _, tc := range cases {
+		tc.Policy = defaultPolicy()
 		if err := validateSettings(tc); err == nil {
 			t.Fatalf("validateSettings(%#v) expected error", tc)
 		}

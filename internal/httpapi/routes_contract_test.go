@@ -135,6 +135,16 @@ func domainRouteContract() []domainRoute {
 		{http.MethodGet, "/api/settings/notifications", "GET /api/settings/notifications"},
 		{http.MethodPut, "/api/settings/notifications", "PUT /api/settings/notifications"},
 		{http.MethodPost, "/api/settings/notifications/test", "POST /api/settings/notifications/test"},
+		{http.MethodGet, "/api/notifications/deliveries", "GET /api/notifications/deliveries"},
+		{http.MethodPost, "/api/notifications/deliveries/demo/retry", "POST /api/notifications/deliveries/{id}/retry"},
+		{http.MethodPost, "/api/settings/notifications/monitoring-token", "POST /api/settings/notifications/monitoring-token"},
+		{http.MethodPost, "/api/integrations/alertmanager/events", "POST /api/integrations/alertmanager/events"},
+		{http.MethodGet, "/api/notifications/push/capabilities", "GET /api/notifications/push/capabilities"},
+		{http.MethodGet, "/api/notifications/push/devices", "GET /api/notifications/push/devices"},
+		{http.MethodPost, "/api/notifications/push/devices", "POST /api/notifications/push/devices"},
+		{http.MethodDelete, "/api/notifications/push/devices", "DELETE /api/notifications/push/devices"},
+		{http.MethodDelete, "/api/notifications/push/devices/demo", "DELETE /api/notifications/push/devices/{id}"},
+		{http.MethodPost, "/api/notifications/push/devices/demo/test", "POST /api/notifications/push/devices/{id}/test"},
 		{http.MethodGet, "/api/settings/host", "GET /api/settings/host"},
 		{http.MethodPut, "/api/settings/host", "PUT /api/settings/host"},
 		{http.MethodGet, "/api/settings/maintenance-schedules", "GET /api/settings/maintenance-schedules"},
@@ -150,8 +160,8 @@ func TestHandlerRegistersDomainRouteContract(t *testing.T) {
 	handler.registerRoutes()
 	routes := domainRouteContract()
 
-	if len(routes) != 121 {
-		t.Fatalf("route contract contains %d operations, want 121", len(routes))
+	if len(routes) != 131 {
+		t.Fatalf("route contract contains %d operations, want 131", len(routes))
 	}
 	for _, route := range routes {
 		route := route
@@ -266,6 +276,7 @@ func TestDomainRoutesPreserveAuthenticationPolicy(t *testing.T) {
 	selfAuthenticatedRoutes := map[string]struct{}{
 		"GET /api/session": {},
 		"GET /api/ws":      {},
+		"POST /api/integrations/alertmanager/events": {},
 	}
 	protectedCount := 0
 	for _, route := range domainRouteContract() {
@@ -291,8 +302,8 @@ func TestDomainRoutesPreserveAuthenticationPolicy(t *testing.T) {
 			t.Errorf("protected route %s returned %d, want %d", route.pattern, response.Code, http.StatusUnauthorized)
 		}
 	}
-	if protectedCount != 114 {
-		t.Fatalf("protected route count = %d, want 114", protectedCount)
+	if protectedCount != 123 {
+		t.Fatalf("protected route count = %d, want 123", protectedCount)
 	}
 }
 

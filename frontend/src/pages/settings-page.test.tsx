@@ -17,6 +17,11 @@ const mockChangePassword = vi.fn();
 const mockGetNotificationSettings = vi.fn();
 const mockUpdateNotificationSettings = vi.fn();
 const mockSendNotificationTest = vi.fn();
+const mockGetNotificationDeliveries = vi.fn();
+const mockRetryNotificationDelivery = vi.fn();
+const mockGetNotificationPushCapabilities = vi.fn();
+const mockGetNotificationPushDevices = vi.fn();
+const mockRotateNotificationMonitoringToken = vi.fn();
 const mockGetMaintenanceSchedules = vi.fn();
 const mockUpdateMaintenanceSchedules = vi.fn();
 const mockGetHostSettings = vi.fn();
@@ -42,6 +47,11 @@ vi.mock("@/lib/api-client", () => ({
     mockUpdateNotificationSettings(...args),
   sendNotificationTest: (...args: unknown[]) =>
     mockSendNotificationTest(...args),
+  getNotificationDeliveries: (...args: unknown[]) => mockGetNotificationDeliveries(...args),
+  retryNotificationDelivery: (...args: unknown[]) => mockRetryNotificationDelivery(...args),
+  getNotificationPushCapabilities: () => mockGetNotificationPushCapabilities(),
+  getNotificationPushDevices: () => mockGetNotificationPushDevices(),
+  rotateNotificationMonitoringToken: () => mockRotateNotificationMonitoringToken(),
   getMaintenanceSchedules: () => mockGetMaintenanceSchedules(),
   updateMaintenanceSchedules: (...args: unknown[]) =>
     mockUpdateMaintenanceSchedules(...args),
@@ -91,6 +101,11 @@ describe("SettingsPage", () => {
     mockGetNotificationSettings.mockReset();
     mockUpdateNotificationSettings.mockReset();
     mockSendNotificationTest.mockReset();
+    mockGetNotificationDeliveries.mockReset().mockResolvedValue({ items: [], stats: { pending: 0, failed: 0, accepted: 0 } });
+    mockRetryNotificationDelivery.mockReset().mockResolvedValue({ queued: true });
+    mockGetNotificationPushCapabilities.mockReset().mockResolvedValue({ supported: true, enabled: false, public_key: '', reason: 'configure_web_push_subject' });
+    mockGetNotificationPushDevices.mockReset().mockResolvedValue({ items: [] });
+    mockRotateNotificationMonitoringToken.mockReset().mockResolvedValue({ token: 'test-ingest-token' });
     mockGetMaintenanceSchedules.mockReset();
     mockGetStacks.mockReset();
     mockGetHostSettings.mockReset();
@@ -300,8 +315,8 @@ describe("SettingsPage", () => {
   it("renders notifications section with loaded settings", async () => {
     renderSettings("notifications");
 
-    expect(await screen.findByRole("heading", { level: 2, name: "Notifications" })).toBeInTheDocument();
-    expect(screen.getByLabelText("Enable notifications")).not.toBeChecked();
+    expect(await screen.findByLabelText("Enable notifications")).toBeChecked();
+    expect(screen.getByRole("heading", { level: 2, name: "Notifications" })).toBeInTheDocument();
     expect(screen.getByLabelText("Webhook URL")).toHaveAttribute("type", "url");
     expect(screen.getByLabelText("Bot token")).toHaveAttribute("type", "password");
     expect(screen.getByLabelText("Chat ID")).toHaveAttribute("type", "text");
@@ -396,7 +411,7 @@ describe("SettingsPage", () => {
     renderSettings("notifications");
     await screen.findByRole("heading", { level: 2, name: "Notifications" });
 
-    fireEvent.click(screen.getByLabelText("Enable notifications"));
+    fireEvent.click(screen.getByLabelText("Webhook"));
     fireEvent.change(
       screen.getByLabelText("Webhook URL"),
       {
@@ -542,6 +557,92 @@ describe("SettingsPage", () => {
         }),
       );
     });
+  });
+
+  it("tests ntfy draft values without saving or enabling delivery", async () => {
+    mockSendNotificationTest.mockResolvedValue({ sent: true, channel: 'ntfy' });
+    renderSettings("notifications");
+    await screen.findByLabelText("ntfy topic");
+    fireEvent.change(screen.getByLabelText("ntfy server URL"), { target: { value: 'https://ntfy.example.test' } });
+    fireEvent.change(screen.getByLabelText("ntfy topic"), { target: { value: 'homelab' } });
+    fireEvent.change(screen.getByLabelText(/ntfy access token/), { target: { value: 'tk_private' } });
+    fireEvent.click(within(screen.getByRole('region', { name: 'ntfy channel' })).getByRole('button', { name: 'Send test' }));
+    await screen.findByText('Test accepted by provider. Check your device.');
+    expect(mockSendNotificationTest).toHaveBeenCalledWith(expect.objectContaining({ channel: 'ntfy', channels: expect.objectContaining({ ntfy: { enabled: false, server_url: 'https://ntfy.example.test', topic: 'homelab', access_token: 'tk_private' } }) }));
+    expect(mockUpdateNotificationSettings).not.toHaveBeenCalled();
+    expect(mockSendNotificationTest.mock.calls[0][0]).not.toHaveProperty('policy');
+    expect(mockSendNotificationTest.mock.calls[0][0]).not.toHaveProperty('monitoring');
+    expect(Object.keys(mockSendNotificationTest.mock.calls[0][0].channels)).toEqual(['ntfy']);
+  });
+
+  it("keeps backup protection independent of failed jobs and persists privacy routing", async () => {
+    const settings = await mockGetNotificationSettings();
+    mockUpdateNotificationSettings.mockResolvedValue(settings);
+    renderSettings("notifications");
+    await screen.findByLabelText("Failed jobs");
+    fireEvent.click(screen.getByLabelText("Failed jobs"));
+    fireEvent.click(screen.getByLabelText("Deliver to enrolled PWA devices"));
+    fireEvent.click(screen.getByText('Delivery rules and privacy'));
+    fireEvent.change(screen.getByLabelText('Lock-screen details'), { target: { value: 'minimal' } });
+    fireEvent.change(screen.getByLabelText('Excluded stack IDs, separated by commas'), { target: { value: 'sandbox, test-stack' } });
+    fireEvent.click(screen.getByLabelText('Choose channels by category'));
+    fireEvent.click(screen.getByLabelText('Backups via Webhook'));
+    fireEvent.click(screen.getByLabelText('Quiet hours'));
+    fireEvent.change(screen.getByLabelText('Quiet hours timezone'), { target: { value: 'Europe/Warsaw' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Saved');
+    const saved = mockUpdateNotificationSettings.mock.calls[0][0];
+    expect(saved.events).toEqual(expect.objectContaining({ job_failed: false, backup_protection: true }));
+    expect(saved.channels.web_push).toEqual({ enabled: true });
+    expect(saved.policy).toEqual(expect.objectContaining({ privacy: 'minimal', excluded_stack_ids: ['sandbox', 'test-stack'], quiet_hours: expect.objectContaining({ enabled: true, timezone: 'Europe/Warsaw' }) }));
+    expect(saved.policy.routes.find((route: { category: string }) => route.category === 'backups').channels).toEqual(['telegram', 'ntfy', 'web_push']);
+  });
+
+  it("clears a configured ntfy token explicitly and clears secret inputs after saving", async () => {
+    const baseline = await mockGetNotificationSettings();
+    const settings = { ...baseline, channels: { ...baseline.channels, ntfy: { enabled: true, configured: true, server_url: 'https://ntfy.example.test', topic: 'homelab', access_token_configured: true } } };
+    mockGetNotificationSettings.mockResolvedValue(settings);
+    mockUpdateNotificationSettings.mockResolvedValue({ ...settings, channels: { ...settings.channels, ntfy: { ...settings.channels.ntfy, access_token_configured: false } } });
+    renderSettings("notifications");
+    await screen.findByLabelText('Remove saved ntfy token');
+    expect(screen.getByLabelText(/ntfy access token/)).toHaveValue('');
+    fireEvent.click(screen.getByLabelText('Remove saved ntfy token'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Saved');
+    expect(mockUpdateNotificationSettings.mock.calls[0][0].channels.ntfy).toEqual(expect.objectContaining({ access_token: '', clear_access_token: true }));
+    expect(screen.getByLabelText(/ntfy access token/)).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  });
+
+  it("shows delivery outcomes and retries only a failed target", async () => {
+    const common = { event_id: 'event_1', event: 'job_failed', category: 'jobs', severity: 'error', summary: 'Update failed', channel: 'ntfy', target_id: 'ntfy', attempts: 2, occurred_at: '2026-12-05T10:00:00Z', created_at: '2026-12-05T10:00:00Z' };
+    mockGetNotificationDeliveries.mockResolvedValue({ items: [{ ...common, id: 'delivery_failed', state: 'failed', job_id: 'job_update' }, { ...common, id: 'delivery_accepted', state: 'accepted', channel: 'telegram' }], stats: { pending: 0, failed: 1, accepted: 1 } });
+    renderSettings("notifications");
+    const retry = await screen.findByRole('button', { name: 'Retry delivery' });
+    expect(screen.getAllByRole('button', { name: 'Retry delivery' })).toHaveLength(1);
+    fireEvent.click(retry);
+    await screen.findByText('Delivery queued under the current notification rules.');
+    expect(mockRetryNotificationDelivery).toHaveBeenCalledWith('delivery_failed');
+    fireEvent.click(screen.getByRole('button', { name: 'Open job' }));
+    expect(mockOpenJob).toHaveBeenCalledWith('job_update');
+  });
+
+  it("keeps a generated monitoring credential out of saved settings and hides it on request", async () => {
+    renderSettings("notifications");
+    await screen.findByLabelText('Failed jobs');
+    fireEvent.click(screen.getByText('Monitoring integration'));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate monitoring token' }));
+    const token = await screen.findByLabelText('New monitoring token — copy now');
+    expect(token).toHaveAttribute('type', 'password');
+    expect(token).toHaveValue('test-ingest-token');
+    expect(mockUpdateNotificationSettings).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide token' }));
+    expect(screen.queryByDisplayValue('test-ingest-token')).not.toBeInTheDocument();
+  });
+
+  it("opens a notification job deep link without exposing a privileged action", async () => {
+    renderSettingsPath('/settings/notifications?job_id=job_update');
+    await waitFor(() => expect(mockOpenJob).toHaveBeenCalledWith('job_update'));
   });
 
   it("exposes maintenance toggle state and job actions to assistive technology", async () => {

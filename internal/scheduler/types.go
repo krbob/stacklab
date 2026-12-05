@@ -84,9 +84,13 @@ type runtimeState struct {
 }
 
 type scheduleRuntimeState struct {
-	LastTriggeredAt  *time.Time `json:"last_triggered_at,omitempty"`
-	LastScheduledFor *time.Time `json:"last_scheduled_for,omitempty"`
-	LastResult       string     `json:"last_result,omitempty"`
-	LastMessage      string     `json:"last_message,omitempty"`
-	LastJobID        string     `json:"last_job_id,omitempty"`
+	ConsecutiveMisses   int        `json:"consecutive_misses,omitempty"`
+	NotificationPending bool       `json:"notification_pending,omitempty"`
+	NotificationReason  string     `json:"notification_reason,omitempty"`
+	NotificationDue     *time.Time `json:"notification_due,omitempty"`
+	LastTriggeredAt     *time.Time `json:"last_triggered_at,omitempty"`
+	LastScheduledFor    *time.Time `json:"last_scheduled_for,omitempty"`
+	LastResult          string     `json:"last_result,omitempty"`
+	LastMessage         string     `json:"last_message,omitempty"`
+	LastJobID           string     `json:"last_job_id,omitempty"`
 }

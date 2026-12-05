@@ -710,6 +710,15 @@ manifest before placing anything over application data.
    the saved `layout.json` as a reference. Review `stacklab.env` and destination
    credentials before enabling schedules on a new machine. Never replace a live
    SQLite database or its WAL. Ensure service ownership and private permissions.
+   Preserve `notification-restore-required` from the captured private state.
+   For older snapshots or a manual database-only restore, create an empty file
+   with that name in `STACKLAB_DATA_DIR` before starting Stacklab (owned by its
+   service user, mode `0600`). Startup consumes the marker, disables notification
+   delivery and monitoring ingress, suppresses the restored delivery backlog,
+   and invalidates existing push-device authorizations. In **Settings →
+   Notifications**, review channels before enabling delivery, generate a new
+   monitoring token, and explicitly enroll phones again. Restoring a database
+   without the marker cannot reliably be distinguished from an ordinary restart.
 6. Restore stack definitions and selected config/data into reviewed locations,
    recreate local volumes and map their archive contents, validate with
    `docker compose config`, then start services explicitly when ready. Verify
