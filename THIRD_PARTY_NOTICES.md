@@ -1231,10 +1231,10 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### golang.org/x/crypto v0.58.0
+### golang.org/x/crypto v0.59.0
 
 - Module: `golang.org/x/crypto`
-- Version: `v0.58.0`
+- Version: `v0.59.0`
 
 #### `LICENSE`
 
@@ -1908,10 +1908,10 @@ ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
-### modernc.org/sqlite v1.62.0
+### modernc.org/sqlite v1.64.0
 
 - Module: `modernc.org/sqlite`
-- Version: `v1.62.0`
+- Version: `v1.64.0`
 
 #### `LICENSE`
 
@@ -3619,12 +3619,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Frontend packages (37)
+## Frontend packages (38)
 
-### @codemirror/autocomplete 6.20.3
+### @codemirror/autocomplete 6.20.4
 
 - Name: `@codemirror/autocomplete`
-- Version: `6.20.3`
+- Version: `6.20.4`
 - Declared license: `MIT`
 
 #### `LICENSE`
@@ -3653,10 +3653,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### @codemirror/commands 6.11.1
+### @codemirror/commands 6.11.2
 
 - Name: `@codemirror/commands`
-- Version: `6.11.1`
+- Version: `6.11.2`
 - Declared license: `MIT`
 
 #### `LICENSE`
@@ -3717,10 +3717,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### @codemirror/language 6.12.4
+### @codemirror/language 6.13.1
 
 - Name: `@codemirror/language`
-- Version: `6.12.4`
+- Version: `6.13.1`
 - Declared license: `MIT`
 
 #### `LICENSE`
@@ -3749,10 +3749,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### @codemirror/lint 6.9.7
+### @codemirror/lint 6.9.8
 
 - Name: `@codemirror/lint`
-- Version: `6.9.7`
+- Version: `6.9.8`
 - Declared license: `MIT`
 
 #### `LICENSE`
@@ -3781,10 +3781,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### @codemirror/search 6.7.2
+### @codemirror/search 6.7.3
 
 - Name: `@codemirror/search`
-- Version: `6.7.2`
+- Version: `6.7.3`
 - Declared license: `MIT`
 
 #### `LICENSE`
@@ -3845,6 +3845,38 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
+### @codemirror/streamparser 6.0.0
+
+- Name: `@codemirror/streamparser`
+- Version: `6.0.0`
+- Declared license: `MIT`
+
+#### `LICENSE`
+
+```text
+MIT License
+
+Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
 ### @codemirror/theme-one-dark 6.1.3
 
 - Name: `@codemirror/theme-one-dark`
@@ -3877,10 +3909,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### @codemirror/view 6.43.15
+### @codemirror/view 6.44.2
 
 - Name: `@codemirror/view`
-- Version: `6.43.15`
+- Version: `6.44.2`
 - Declared license: `MIT`
 
 #### `LICENSE`
@@ -4221,10 +4253,10 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
-### @lezer/common 1.5.3
+### @lezer/common 1.5.7
 
 - Name: `@lezer/common`
-- Version: `1.5.3`
+- Version: `1.5.7`
 - Declared license: `MIT`
 
 #### `LICENSE`
@@ -4285,10 +4317,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### @lezer/lr 1.4.10
+### @lezer/lr 1.4.13
 
 - Name: `@lezer/lr`
-- Version: `1.4.10`
+- Version: `1.4.13`
 - Declared license: `MIT`
 
 #### `LICENSE`
@@ -4445,10 +4477,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### @types/react 19.3.0
+### @types/react 19.3.3
 
 - Name: `@types/react`
-- Version: `19.3.0`
+- Version: `19.3.3`
 - Declared license: `MIT`
 
 #### `LICENSE`
@@ -4655,10 +4687,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### csstype 3.2.3
+### csstype 3.2.4
 
 - Name: `csstype`
-- Version: `3.2.3`
+- Version: `3.2.4`
 - Declared license: `MIT`
 
 #### `LICENSE`
@@ -4685,10 +4717,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### lucide-react 1.71.0
+### lucide-react 1.86.0
 
 - Name: `lucide-react`
-- Version: `1.71.0`
+- Version: `1.86.0`
 - Declared license: `ISC`
 
 #### `LICENSE`
@@ -4803,10 +4835,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### react-router 7.18.5
+### react-router 7.18.7
 
 - Name: `react-router`
-- Version: `7.18.5`
+- Version: `7.18.7`
 - Declared license: `MIT`
 
 #### `LICENSE.md`
@@ -4837,10 +4869,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### react-router-dom 7.18.5
+### react-router-dom 7.18.7
 
 - Name: `react-router-dom`
-- Version: `7.18.5`
+- Version: `7.18.7`
 - Declared license: `MIT`
 
 #### `LICENSE.md`
@@ -4903,10 +4935,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### set-cookie-parser 2.7.2
+### set-cookie-parser 2.7.3
 
 - Name: `set-cookie-parser`
-- Version: `2.7.2`
+- Version: `2.7.3`
 - Declared license: `MIT`
 
 #### `LICENSE`
@@ -4935,10 +4967,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### style-mod 4.1.4
+### style-mod 4.1.5
 
 - Name: `style-mod`
-- Version: `4.1.4`
+- Version: `4.1.5`
 - Declared license: `MIT`
 
 #### `LICENSE`
@@ -4965,10 +4997,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
 
-### tailwind-merge 3.7.0
+### tailwind-merge 3.7.3
 
 - Name: `tailwind-merge`
-- Version: `3.7.0`
+- Version: `3.7.3`
 - Declared license: `MIT`
 
 #### `LICENSE.md`

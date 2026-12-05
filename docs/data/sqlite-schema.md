@@ -7,13 +7,15 @@ the filesystem as the source of truth for stack definitions.
 
 The authoritative schema is the migration registry in
 [`internal/store/migrations.go`](../../internal/store/migrations.go). This
-document describes the current schema at version 6 and its application-level
+document describes the current schema at version 8 and its application-level
 contract. When this document and executable migrations disagree, migrations
 win and this document must be corrected in the same change.
 
 The persistence models and queries in
-[`internal/store/store.go`](../../internal/store/store.go) define how the
-schema is used after migration.
+[`internal/store/store.go`](../../internal/store/store.go),
+[`internal/store/notifications.go`](../../internal/store/notifications.go) and
+[`internal/store/push.go`](../../internal/store/push.go) define how the schema
+is used after migration.
 
 ## Design principles
 
@@ -33,8 +35,11 @@ The store configures SQLite on startup with:
 - `PRAGMA busy_timeout = 5000`.
 
 The data directory is restricted to mode `0700` and the database, WAL, and SHM
-files to mode `0600`. Timestamps written by the store are UTC RFC 3339 values
-with nanosecond precision.
+files to mode `0600`. Existing operational tables and push-device rows use UTC
+RFC 3339 timestamp text with nanosecond precision. Notification outbox event,
+delivery and attempt columns use integer Unix milliseconds;
+`notification_sources` uses RFC 3339 text for `created_at` and Unix milliseconds
+for `processed_at`. Times inside JSON envelopes remain RFC 3339 values.
 
 ## Current tables
 
@@ -50,9 +55,15 @@ with nanosecond precision.
 | `image_update_status` | Cached image digest comparison results |
 | `image_update_warnings` | Per-service evidence of a maintenance attempt that left a previous image running |
 | `stack_deploy_baselines` | Last successful deployment snapshots for drift detection |
+| `notification_sources` | Durable terminal-job markers awaiting notification projection |
+| `notification_events` | Immutable notification occurrences and incident transitions |
+| `notification_deliveries` | Independent delivery state, retry deadline and lease per event/target |
+| `notification_attempts` | Provider-attempt history and safe outcome codes |
+| `notification_push_state` | Singleton Web Push authorization generation |
+| `notification_push_devices` | Private subscriptions and durable device grants |
 
 There are no `job_locks`, `terminal_audit_events`, or `metrics_rollups` tables
-in schema version 6. Job locks are process-local, terminal metadata uses
+in schema version 8. Job locks are process-local, terminal metadata uses
 `audit_entries`, and charts keep a frontend-session buffer.
 
 ## Table specifications
@@ -87,6 +98,8 @@ Current registry:
 | 4 | `job_event_sequence` | Adds and backfills `jobs.event_sequence` |
 | 5 | `job_request_id` | Adds optional `jobs.request_id` correlation |
 | 6 | `image_update_warnings` | Records unresolved service image updates for the dashboard |
+| 7 | `notification_outbox` | Adds notification sources, events, deliveries, attempts and the terminal-job source trigger |
+| 8 | `notification_push_devices` | Adds Web Push device grants and their authorization generation |
 
 Before rolling application code back across a schema-changing release, restore
 the corresponding database backup or use a binary that supports the recorded
@@ -105,6 +118,14 @@ Stores JSON settings and small persisted runtime state, keyed by subsystem.
 Current consumers include notifications, maintenance schedules, host
 observability, and self-update state. Values are replaced atomically with an
 upsert; their JSON shape is owned by the corresponding subsystem.
+
+Notification configuration uses `notifications_v3`. It stores channel settings,
+policy, credential-file references and a hash of the monitoring ingestion token.
+Telegram and ntfy credential values live in private files under
+`STACKLAB_DATA_DIR/notifications/credentials`. Runtime, boot and backup incident
+observations also use versioned `app_settings` keys; they do not have a separate
+incident table. `notification_restore_notice_v1` records the required operator
+review after supported state recovery.
 
 ### `auth_password`
 
@@ -192,6 +213,9 @@ Rules:
   are committed together;
 - transitions reserve event sequences and persist their events in the same
   transaction;
+- the `notification_job_terminal` trigger inserts a durable source marker when
+  a nonterminal job becomes terminal, including direct updates by the
+  self-update helper;
 - active-job queries include `queued`, `running`, and `cancel_requested`.
 
 `workflow_json` has the shape represented by `JobWorkflow`: a `steps` array in
@@ -346,6 +370,136 @@ Rules:
 `env_exists` has no database default. Every insert must
 supply it explicitly.
 
+### `notification_sources`
+
+Records a terminal job before the asynchronous notification projector runs.
+
+| Column | Type | Contract |
+|---|---|---|
+| `id` | `TEXT PRIMARY KEY` | Stable source ID, `job:<job ID>` |
+| `job_id` | `TEXT NOT NULL UNIQUE` | Logical reference to the source job |
+| `created_at` | `TEXT NOT NULL` | Job finish time, falling back to request time |
+| `processed_at` | `INTEGER` | Unix milliseconds when projected or intentionally skipped; null while pending |
+
+The index `notification_sources_pending` covers `(processed_at, created_at, id)`.
+The `notification_job_terminal` trigger runs `AFTER UPDATE OF state ON jobs`
+when a nonterminal state becomes `succeeded`, `failed`, `timed_out` or
+`cancelled`. Its insertion is part of the job transaction. Repeating a terminal
+update does not add another source. Installing migration 7 does not backfill
+historical terminal jobs.
+
+Projection atomically inserts the event and selected delivery rows and marks
+the source processed. A disabled or inapplicable job event may be acknowledged
+without an outgoing notification. Pending sources protect their source job and
+job events from operational retention until projection completes.
+
+### `notification_events`
+
+Stores immutable occurrences, including firing and resolved incident transitions.
+
+| Column | Type | Contract |
+|---|---|---|
+| `id` | `TEXT PRIMARY KEY` | Stable notification event ID |
+| `source_key` | `TEXT NOT NULL UNIQUE` | Idempotency key for the source occurrence |
+| `envelope_json` | `TEXT NOT NULL` | Safe event identity, category, severity, resource, summary and occurrence time |
+| `payload_json` | `TEXT NOT NULL` | Compatible delivery payload; excluded from public history serialization |
+| `severity` | `TEXT NOT NULL` | Scheduling priority: `info`, `warning`, `error` or `critical` |
+| `created_at` | `INTEGER NOT NULL` | Persistence time in Unix milliseconds |
+| `incident_id` | `TEXT NOT NULL DEFAULT ''` | Stable incident generation, empty for an independent event |
+| `transition` | `TEXT NOT NULL DEFAULT ''` | `firing`, `resolved`, or empty |
+
+Indexes cover `created_at` and `(incident_id, transition)`. Replaying an existing
+`source_key` does not replace its envelope or add recipients. Provider secrets,
+raw job errors, log samples and arbitrary provider response bodies are excluded
+from durable payloads.
+
+For resolution, one transaction selects currently eligible recipients whose
+firing delivery was provider-accepted or already leased, suppresses remaining
+firing work, invalidates its leases and queues recovery. Pending/retry-only
+recipients do not receive recovery. A provider request already in flight cannot
+be recalled or strictly ordered against the recovery message.
+
+### `notification_deliveries`
+
+Stores one row per selected event/target, with `UNIQUE(event_id, target_id)`.
+
+| Column | Type | Contract |
+|---|---|---|
+| `id` | `TEXT PRIMARY KEY` | Delivery ID |
+| `event_id`, `target_id` | `TEXT NOT NULL` | Event reference and stable recipient identity |
+| `channel` | `TEXT NOT NULL` | `webhook`, `telegram`, `ntfy` or `web_push` |
+| `state` | `TEXT NOT NULL` | `pending`, `sending`, `retry`, `accepted`, `failed`, `expired` or `suppressed` |
+| `created_at`, `updated_at` | `INTEGER NOT NULL` | Unix millisecond timestamps |
+| `deadline`, `next_attempt_at` | `INTEGER NOT NULL` | Useful-lifetime limit and next eligible attempt time |
+| `attempts` | `INTEGER NOT NULL DEFAULT 0` | Number of claimed attempts |
+| `lease_token` | `TEXT NOT NULL DEFAULT ''` | Current worker token; not exposed in history |
+| `lease_until` | `INTEGER` | Lease expiry in Unix milliseconds, null when unleased |
+| `last_error` | `TEXT NOT NULL DEFAULT ''` | Safe error classification |
+| `http_status` | `INTEGER NOT NULL DEFAULT 0` | Provider response status when available |
+
+Indexes cover `(state, next_attempt_at, deadline)`, `event_id`,
+`(target_id, state)` and `(created_at DESC, id DESC)`. State names are application
+contracts rather than database `CHECK` constraints.
+
+Claims serialize in SQLite and permit at most one active delivery per incident
+and target. Provider calls occur outside transactions. Expired leases can be
+reclaimed; stale lease tokens cannot overwrite a newer result. Workers recheck
+the current lease and deadline before starting a provider request. A crash after
+provider acceptance but before its database commit can still cause a duplicate.
+
+Admission counts `pending`, `retry` and `sending` rows against a 10,000-delivery
+limit, reserving 1,000 places for critical events. A rejected admission rolls
+back the event and source acknowledgement. Ordinary messages expire after 24
+hours; reboot information after one hour. Current policy and recipient validity
+are checked again at dispatch.
+
+### `notification_attempts`
+
+Primary key: `(delivery_id, number)`. `delivery_id` is the logical delivery
+reference and `number` is its claim sequence. Each row has `state`, Unix
+millisecond `started_at`, nullable `finished_at`, safe `error_class` and
+`http_status`. The retention index covers `started_at`.
+
+Claiming a delivery inserts its `sending` attempt in the same transaction.
+Finishing a valid lease updates both delivery and attempt. Reclaiming an
+expired lease marks its previous attempt `interrupted`; incident supersession
+marks outstanding firing attempts `suppressed`.
+
+### `notification_push_state` and `notification_push_devices`
+
+`notification_push_state` has a singleton `id INTEGER PRIMARY KEY CHECK (id = 1)`
+and `generation INTEGER NOT NULL`, initialized to `1`. Revoke-all and supported
+state restore increment the generation without deleting device history.
+
+Device columns:
+
+| Column | Type | Contract |
+|---|---|---|
+| `id` | `TEXT PRIMARY KEY` | Device ID |
+| `endpoint_hash` | `TEXT NOT NULL UNIQUE` | Subscription lookup and deduplication |
+| `endpoint`, `p256dh`, `auth` | `TEXT NOT NULL` | Private provider endpoint and subscription encryption material |
+| `name` | `TEXT NOT NULL` | Operator-provided display name |
+| `binding_hash`, `session_id` | `TEXT NOT NULL` | Browser binding hash and enrollment session reference |
+| `password_version`, `generation` | `INTEGER NOT NULL` | Password and device authorization generations at enrollment |
+| `vapid_generation` | `TEXT NOT NULL` | Identity of the VAPID key used for enrollment |
+| `revision` | `INTEGER NOT NULL DEFAULT 1` | Optimistic version guarding provider outcomes against concurrent re-enrollment |
+| `created_at`, `last_seen_at` | `TEXT NOT NULL` | UTC RFC 3339 timestamps |
+| `last_success_at`, `revoked_at` | `TEXT` | Nullable UTC RFC 3339 timestamps |
+| `last_error` | `TEXT NOT NULL DEFAULT ''` | Safe provider outcome code |
+
+Indexes cover `binding_hash` and `session_id`. Enrollment checks an active
+session and the password/device generations transactionally. Delivery requires
+an unrevoked grant with matching password, device and VAPID generations.
+Natural browser-session expiry does not revoke the independent device grant;
+explicit logout, revocation and password changes do. Refresh cannot resurrect
+a revoked grant without explicit enrollment. The service limits active devices
+to ten; this limit is not a schema constraint.
+
+Endpoint and subscription keys must not be exposed in device lists, history or
+audit records. VAPID private keys are stored outside SQLite in
+`STACKLAB_DATA_DIR/notifications/push/vapid.json`. A complete recovery copy must
+include private files as well as the database.
+
 ## Retention behavior
 
 Default retention values are:
@@ -353,13 +507,22 @@ Default retention values are:
 | Data | Default | Pruning behavior |
 |---|---:|---|
 | `audit_entries` | 180 days | Delete by `requested_at` |
-| terminal `jobs` | 180 days | Keep active jobs and jobs referenced by retained audit rows |
-| `job_events` | 14 days | Keep events for active jobs regardless of age |
+| terminal `jobs` | 180 days | Keep active jobs, jobs referenced by retained audit rows, and jobs with pending notification sources |
+| `job_events` | 14 days | Keep events for active jobs and pending notification sources regardless of age |
 | expired or revoked `auth_sessions` | 7 days | Delete after the corresponding expiry or revocation age |
+| `notification_events` and associated deliveries | 90 days | Keep pending/retry/sending work and unresolved incident generations |
+| `notification_attempts` | 30 days | Keep attempts still marked `sending`; deleting an eligible event also removes its remaining attempts |
+| processed `notification_sources` | 90 days | Delete by `processed_at`; never remove a pending source |
 
 Pruning is transactional. When deleting an old terminal job, its events are
 removed first. Password metadata, settings, image update status, and deploy
 baselines are not part of this operational pruning pass.
+
+Notification cleanup is a separate transactional pass run by the notification
+worker at most once per 24 hours. Unresolved incidents retain firing recipient
+evidence beyond the ordinary history window so later recovery remains possible.
+Push grants have no automatic age-based deletion in this schema; authorization
+is controlled by revocation and generations.
 
 See [Retention and audit](./retention-and-audit.md) for the lifecycle and audit
 policy.
@@ -382,6 +545,11 @@ Important atomic boundaries are:
   revocation;
 - job creation, workflow persistence, and the initial event;
 - job state transitions, event-sequence reservation, and transition events;
+- terminal-job notification source insertion through the same job transaction;
+- event insertion, selected deliveries, source acknowledgement and incident
+  supersession;
+- delivery lease claims and attempt creation, or valid-lease outcome updates;
+- push enrollment and password/device generation checks;
 - each schema migration and its migration-history row;
 - a complete retention pruning pass.
 
@@ -392,12 +560,23 @@ Read models combine several sources:
 - stack list state = filesystem + Docker + `jobs` +
   `stack_deploy_baselines` + `image_update_status` + `image_update_warnings`;
 - audit screens = `audit_entries`;
-- job recovery after navigation = `jobs` + `job_events`.
+- job recovery after navigation = `jobs` + `job_events`;
+- notification history = immutable events + per-target deliveries and attempts;
+- device authorization = push grants + password/device/VAPID generations.
 
 If SQLite is lost, stack definitions remain on disk and runtime discovery still
-works. Settings, sessions, audit history, jobs, cached image status, and deploy
-baselines are lost. Drift detection falls back to `unknown` until a new
-successful deployment establishes a baseline.
+works. Settings, sessions, audit history, jobs, cached image status, deploy
+baselines, notification history/backlog and device grants are lost. Drift
+detection falls back to `unknown` until a new successful deployment establishes
+a baseline.
+
+Supported private-state snapshots contain a `notification-restore-required`
+marker. Before workers start after restore, Stacklab disables notification
+delivery and monitoring ingestion, clears the ingest-token hash, increments the
+push authorization generation, suppresses obsolete pending/failed deliveries
+and acknowledges historical pending sources in one database transaction.
+Channels require review and devices require enrollment again. See
+[Notifications API](../api/notifications.md) for the operator contract.
 
 ## Backup state
 
