@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { applyUpdateProtection, previewUpdateProtection, type UpdateProtectionApplyResult, type UpdateProtectionMode, type UpdateProtectionPolicy, type UpdateProtectionPreview, type UpdateProtectionPreviewRequest } from '@/lib/backup-api'
+import { applyUpdateProtection, getBackups, previewUpdateProtection, type BackupPlan, type UpdateProtectionApplyResult, type UpdateProtectionMode, type UpdateProtectionPolicy, type UpdateProtectionPolicySummary, type UpdateProtectionPreview, type UpdateProtectionPreviewRequest } from '@/lib/backup-api'
 import type { StackListItem } from '@/lib/api-types'
+import { useApi } from '@/hooks/use-api'
 import { BackupPanel, Field, buttonClass, inputClass, primaryClass } from './backup-primitives'
+import { SourceLabel } from './source-label'
 import { dataLossConsentLabel, effectiveMode, hasDataRecovery as policyHasDataRecovery, readinessLabel, recoveryModeLabels, selectedMode, writableProtection } from './update-protection-policy'
 
 export function UpdateProtectionOverview({ stacks }: { stacks: StackListItem[] }) {
+  const backups = useApi(signal => getBackups(signal), [])
   const [scope, setScope] = useState<'all' | 'selected'>('all')
   const [selected, setSelected] = useState<string[]>([])
   const [mode, setMode] = useState<UpdateProtectionMode>('image')
@@ -29,6 +32,7 @@ export function UpdateProtectionOverview({ stacks }: { stacks: StackListItem[] }
   const hasDataRecovery = preview?.items.some(item => policyHasDataRecovery(item.policy)) ?? false
   function invalidate() { generation.current++; setPreview(null); setResult(null); setError(''); setConsent(false) }
   async function load(proposed: boolean, approved = consent) {
+    backups.refetch()
     const request = ++generation.current
     setBusy(proposed ? 'preview' : 'load'); setError(''); setResult(null); setPreview(null)
     try {
@@ -73,7 +77,8 @@ export function UpdateProtectionOverview({ stacks }: { stacks: StackListItem[] }
     </fieldset>
     {busy && <p role="status" className="mt-3 text-sm text-[var(--muted)]">{busy === 'apply' ? 'Saving reviewed settings…' : 'Loading recovery review…'}</p>}
     {error && <p role="alert" className="mt-3 text-sm text-[var(--danger)]">{error}</p>}
-    {shown && <div className="mt-5 space-y-3"><h3 className="text-sm font-medium text-[var(--text)]">{preview ? 'Review proposed changes' : 'Current settings'}</h3><ProtectionReviewTable items={shown.items} /></div>}
+    {backups.error && <p className="mt-3 text-sm text-[var(--warning)]">Backup names and source details are unavailable. Refresh current settings to try again.</p>}
+    {shown && <div className="mt-5 space-y-3"><h3 className="text-sm font-medium text-[var(--text)]">{preview ? 'Review proposed changes' : 'Current settings'}</h3><ProtectionReviewTable items={shown.items} plans={backups.error ? [] : backups.data?.plans ?? []} /></div>}
     {preview && <div className="mt-4 space-y-3 text-sm text-[var(--text)]">
       <p>{eligible.length} of {preview.items.length} stacks can be saved. Rows with an error are excluded. Prerequisite warnings remain visible until resolved.</p>
       {hasDataRecovery && <label className="flex items-start gap-2 rounded border border-[var(--warning)]/40 p-3"><input type="checkbox" disabled={busy !== null} checked={consent} onChange={event => { setConsent(event.target.checked); void load(true, event.target.checked) }} />{dataLossConsentLabel}</label>}
@@ -85,15 +90,14 @@ export function UpdateProtectionOverview({ stacks }: { stacks: StackListItem[] }
   </BackupPanel>
 }
 
-export function ProtectionReviewTable({ items }: { items: UpdateProtectionPreview['items'] }) {
+export function ProtectionReviewTable({ items, plans }: { items: UpdateProtectionPreview['items']; plans: BackupPlan[] }) {
   return <div className="overflow-x-auto"><table className="w-full text-left text-xs text-[var(--text)]">
     <thead className="text-[var(--muted)]"><tr>{['Stack', 'Recovery', 'Backup and selected data', 'Readiness and prerequisites'].map(label => <th key={label} scope="col" className="border-b border-[var(--panel-border)] p-2 align-top">{label}</th>)}</tr></thead>
     <tbody>{items.map(item => <tr key={item.stack_id} className="border-b border-[var(--panel-border)] align-top">
       <th scope="row" className="p-2 font-medium"><Link className="text-[var(--accent)] underline" to={`/stacks/${encodeURIComponent(item.stack_id)}/backups`}>{item.stack_id}</Link></th>
       <td className="min-w-40 space-y-1 p-2"><p>{item.policy.revision ? recoveryModeLabels[effectiveMode(item.policy)] : 'Settings unavailable'}</p>{item.policy.revision && <p className="text-[var(--muted)]">{selectedMode(item.policy) === 'inherit' ? 'Uses default' : 'Custom stack setting'}</p>}
         {item.policy.effective_services?.map(service => <p key={service.name}>{service.name}: {recoveryModeLabels[service.mode]}</p>)}</td>
-      <td className="min-w-44 space-y-1 p-2"><p>{item.policy.backup_plan_id ? `Required plan: ${item.policy.backup_plan_id}` : item.policy.revision ? 'No required backup' : '—'}</p>
-        {!!item.policy.restore_source_ids?.length && <p>Replace: {item.policy.restore_source_ids.join(', ')}</p>}
+      <td className="min-w-44 space-y-1 p-2"><BackupReviewDetails stackId={item.stack_id} policy={item.policy} plans={plans} />
         {!!item.policy.recovery_group?.services?.length && <p>Recover together: {item.policy.recovery_group.services.join(', ')}</p>}</td>
       <td className="min-w-52 space-y-1 p-2">
         {item.policy.effective_services?.map(service => <p key={service.name}>{service.name}: {readinessLabel(service.readiness)}</p>)}
@@ -102,4 +106,17 @@ export function ProtectionReviewTable({ items }: { items: UpdateProtectionPrevie
       </td>
     </tr>)}</tbody>
   </table></div>
+}
+
+function BackupReviewDetails({ stackId, policy, plans }: { stackId: string; policy: UpdateProtectionPolicySummary; plans: BackupPlan[] }) {
+  const plan = plans.find(item => item.id === policy.backup_plan_id)
+  const scopeMatches = !!plan && !!policy.backup_plan_fingerprint && plan.update_backup_fingerprint === policy.backup_plan_fingerprint
+  return <>
+    <p>{policy.backup_plan_id ? <>Required plan: <span title={policy.backup_plan_id}>{plan?.name ?? 'Plan unavailable'}</span></> : policy.revision ? 'No required backup' : '—'}</p>
+    {!!policy.restore_source_ids?.length && <><p>Replace:</p><ul className="space-y-2">{policy.restore_source_ids.map(id => {
+      const source = scopeMatches ? plan.sources.find(item => item.id === id && item.stack_id === stackId) : undefined
+      return <li key={id} title={id}>{source ? <SourceLabel source={source} /> : <span className="text-[var(--warning)]">Source unavailable</span>}</li>
+    })}</ul></>}
+    {plan && !scopeMatches && <p className="text-[var(--warning)]">Plan scope changed since review. Review it on the stack's Backups page.</p>}
+  </>
 }
