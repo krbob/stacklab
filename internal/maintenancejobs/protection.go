@@ -2,34 +2,30 @@ package maintenancejobs
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"stacklab/internal/backup"
 	"stacklab/internal/stacks"
 	"stacklab/internal/store"
 )
 
-var ErrInvalidUpdateProtection = errors.New("invalid update protection policy")
-var ErrUpdateProtectionChanged = errors.New("update protection changed; reload and review the current settings before saving")
-
-const initialProtectionRevision = "new"
-
-type UpdateProtectionPolicy struct {
-	Revision              string   `json:"revision,omitempty"`
-	AutoRollback          bool     `json:"auto_rollback"`
-	BackupPlanID          string   `json:"backup_plan_id,omitempty"`
-	BackupPlanFingerprint string   `json:"backup_plan_fingerprint,omitempty"`
-	BackupSourceIDs       []string `json:"backup_source_ids,omitempty"`
-}
-
 type preUpdateBackups interface {
 	ValidateUpdateBackup(context.Context, string, string, []string) (string, error)
 	CreateUpdateBackup(context.Context, store.Job, string, string, []string, string) (backup.UpdateBackupResult, error)
+}
+
+type preUpdateRecovery interface {
+	PrepareUpdateRecovery(context.Context, store.Job, backup.UpdateRecoveryRequest) (backup.UpdateRecovery, error)
+	RestoreUpdateRecovery(context.Context, store.Job, string) error
+	ReleaseUpdateRecovery(context.Context, store.Job, string) error
+}
+
+type selectedRollbackReader interface {
+	PrepareMaintenanceRollbackForServices(context.Context, string, stacks.MaintenanceHealthBaseline, []string, []string) (stacks.MaintenanceRollback, string, error)
+	RollbackMaintenanceImagesAndData(context.Context, stacks.MaintenanceRollback, stacks.MaintenanceHealthReport, bool, []string, func(context.Context) error) (stacks.MaintenanceImageRecovery, error)
 }
 
 // ConfigureUpdateProtection connects the backup service at application startup.
@@ -37,114 +33,14 @@ func (s *Service) ConfigureUpdateProtection(backups preUpdateBackups) {
 	s.backups = backups
 }
 
-func (s *Service) requireProtectionDefinition(ctx context.Context, stackID string) error {
-	stack, err := s.stackReader.Get(ctx, stackID)
-	if err != nil {
-		return err
-	}
-	if stack.Stack.RuntimeState == stacks.RuntimeStateOrphaned {
-		return stacks.ErrNotFound
-	}
-	return nil
-}
-
-func (s *Service) GetUpdateProtection(ctx context.Context, stackID string) (UpdateProtectionPolicy, error) {
-	if err := s.requireProtectionDefinition(ctx, stackID); err != nil {
-		return UpdateProtectionPolicy{}, err
-	}
-	return s.loadUpdateProtection(ctx, stackID)
-}
-
-func (s *Service) loadUpdateProtection(ctx context.Context, stackID string) (UpdateProtectionPolicy, error) {
-	var policy UpdateProtectionPolicy
-	value, revision, err := s.jobs.Store().AppSettingWithRevision(ctx, store.StackUpdateProtectionKey(stackID))
-	if err != nil {
-		return policy, err
-	}
-	if revision == "" {
-		policy.Revision = initialProtectionRevision
-		return policy, nil
-	}
-	if err := json.Unmarshal([]byte(value), &policy); err != nil {
-		return policy, fmt.Errorf("read update protection for %s: %w", stackID, err)
-	}
-	policy.Revision = revision
-	return policy, nil
-}
-
-func (s *Service) SetUpdateProtection(ctx context.Context, stackID string, policy UpdateProtectionPolicy) (UpdateProtectionPolicy, error) {
-	return s.SetUpdateProtectionIfCurrent(ctx, stackID, policy, nil)
-}
-
-func (s *Service) SetUpdateProtectionIfCurrent(ctx context.Context, stackID string, policy UpdateProtectionPolicy, expectedRevision *string) (UpdateProtectionPolicy, error) {
-	// Take the revision before checking the definition. Stack deletion writes
-	// a new revision even for an unconfigured stack; it fences in-flight edits.
-	key := store.StackUpdateProtectionKey(stackID)
-	_, revision, err := s.jobs.Store().AppSettingWithRevision(ctx, key)
-	if err != nil {
-		return UpdateProtectionPolicy{}, err
-	}
-	if err := s.requireProtectionDefinition(ctx, stackID); err != nil {
-		return UpdateProtectionPolicy{}, err
-	}
-	if expectedRevision != nil {
-		visibleRevision := revision
-		if visibleRevision == "" {
-			visibleRevision = initialProtectionRevision
-		}
-		if *expectedRevision != visibleRevision {
-			return UpdateProtectionPolicy{}, ErrUpdateProtectionChanged
-		}
-	}
-	policy.Revision = ""
-	policy.BackupPlanID = strings.TrimSpace(policy.BackupPlanID)
-	if (policy.BackupPlanID == "") != (len(policy.BackupSourceIDs) == 0) {
-		return UpdateProtectionPolicy{}, fmt.Errorf("%w: select both a backup plan and its sources", ErrInvalidUpdateProtection)
-	}
-	if policy.BackupPlanID == "" && policy.BackupPlanFingerprint != "" {
-		return UpdateProtectionPolicy{}, fmt.Errorf("%w: a fingerprint requires a backup plan", ErrInvalidUpdateProtection)
-	}
-	if policy.BackupPlanID != "" {
-		if s.backups == nil {
-			return UpdateProtectionPolicy{}, errors.New("pre-update backups are unavailable")
-		}
-		fingerprint, err := s.backups.ValidateUpdateBackup(ctx, stackID, policy.BackupPlanID, policy.BackupSourceIDs)
-		if err != nil {
-			return UpdateProtectionPolicy{}, fmt.Errorf("%w: %w", ErrInvalidUpdateProtection, err)
-		}
-		if fingerprint == "" || policy.BackupPlanFingerprint != fingerprint {
-			return UpdateProtectionPolicy{}, fmt.Errorf("%w: the backup plan changed or its fingerprint is missing; review the current sources and destinations", ErrInvalidUpdateProtection)
-		}
-		policy.BackupPlanFingerprint = fingerprint
-		policy.BackupSourceIDs = slices.Clone(policy.BackupSourceIDs)
-		slices.Sort(policy.BackupSourceIDs)
-	}
-	data, err := json.Marshal(policy)
-	if err != nil {
-		return UpdateProtectionPolicy{}, err
-	}
-	now := time.Now().UTC()
-	if now.Format(time.RFC3339Nano) == revision {
-		now = now.Add(time.Nanosecond)
-	}
-	changed, err := s.jobs.Store().CompareAndSetAppSetting(ctx, key, string(data), revision, now)
-	if err != nil {
-		return UpdateProtectionPolicy{}, err
-	}
-	if !changed {
-		return UpdateProtectionPolicy{}, ErrUpdateProtectionChanged
-	}
-	policy.Revision = now.Format(time.RFC3339Nano)
-	return policy, nil
-}
-
 // The stored workflow freezes the selected plan, sources, and image policy
 // for this job. A subsequent policy edit applies to the next update.
 func (s *Service) protectUpdateWorkflow(ctx context.Context, steps []store.JobWorkflowStep) ([]store.JobWorkflowStep, error) {
 	var policy UpdateProtectionPolicy
+	var selection store.JobWorkflowStep
+	var rollbackEnabled, backupEnabled bool
 	protected := make([]store.JobWorkflowStep, 0, len(steps))
 	for _, step := range steps {
-		protected = append(protected, step)
 		switch step.Action {
 		case "verify_before":
 			var err error
@@ -152,58 +48,122 @@ func (s *Service) protectUpdateWorkflow(ctx context.Context, steps []store.JobWo
 			if err != nil {
 				return nil, err
 			}
-			if policy.BackupPlanID != "" {
-				capture := step
+			selection, rollbackEnabled, backupEnabled = selectUpdateProtection(policy, step)
+			step.ProtectionBlockedReason = selection.ProtectionBlockedReason
+			protected = append(protected, step)
+			if backupEnabled {
+				capture := selection
 				capture.Action = "backup_before"
 				capture.BackupPlanID = policy.BackupPlanID
 				capture.BackupPlanFingerprint = policy.BackupPlanFingerprint
 				capture.BackupSourceIDs = policy.BackupSourceIDs
 				protected = append(protected, capture)
 			}
-			if policy.AutoRollback {
-				prepare := step
+			if rollbackEnabled {
+				prepare := selection
 				prepare.Action = "prepare_rollback"
 				protected = append(protected, prepare)
 			}
 		case "verify_after":
-			if policy.AutoRollback {
-				rollback := step
+			protected = append(protected, step)
+			if rollbackEnabled {
+				rollback := selection
 				rollback.Action = "rollback_images"
+				if len(selection.RollbackDataServiceNames) > 0 {
+					rollback.Action = "rollback_images_and_data"
+				}
 				protected = append(protected, rollback)
 			}
+		default:
+			protected = append(protected, step)
 		}
 	}
 	return protected, nil
 }
 
+func selectUpdateProtection(policy UpdateProtectionPolicy, step store.JobWorkflowStep) (store.JobWorkflowStep, bool, bool) {
+	var reasons []string
+	hasDataPolicy := policy.RecoveryGroup != nil
+	for _, service := range policy.EffectiveServices {
+		if step.TargetServiceNames != nil && !slices.Contains(step.TargetServiceNames, service.Name) {
+			continue
+		}
+		switch service.Mode {
+		case ProtectionOff:
+		case ProtectionImage:
+			step.RollbackServiceNames = append(step.RollbackServiceNames, service.Name)
+		case ProtectionImageAndData:
+			step.RollbackServiceNames = append(step.RollbackServiceNames, service.Name)
+			step.RollbackDataServiceNames = append(step.RollbackDataServiceNames, service.Name)
+		default:
+			reasons = append(reasons, "Unsupported recovery mode for "+service.Name+".")
+		}
+	}
+	selectedData := len(step.RollbackDataServiceNames) > 0
+	if selectedData {
+		reasons = append(reasons, policy.BlockedReasons...)
+		for _, name := range policy.RecoveryGroup.Services {
+			if !slices.Contains(step.RollbackDataServiceNames, name) {
+				reasons = append(reasons, fmt.Sprintf("Update all services in the data recovery group together; %s is excluded.", name))
+			}
+		}
+		step.RestoreSourceIDs = slices.Clone(policy.RestoreSourceIDs)
+		step.DataLossConsent = policy.DataLossConsent
+		step.RollbackRequireAll = true
+	}
+	if len(policy.EffectiveServices) == 0 && policy.EffectiveMode == ProtectionImageAndData {
+		reasons = append(reasons, "Cannot establish services for automatic data recovery.")
+	}
+	step.ProtectionBlockedReason = strings.Join(reasons, " ")
+	rollbackEnabled := len(step.RollbackServiceNames) > 0 || (len(policy.EffectiveServices) == 0 && policy.AutoRollback)
+	// Legacy required backups remain independent. With service data policies,
+	// updating only a stateless sibling does not capture another service's data.
+	backupEnabled := policy.BackupPlanID != "" && (!hasDataPolicy || selectedData)
+	return step, rollbackEnabled, backupEnabled
+}
+
+func isRollbackStep(action string) bool {
+	return action == "rollback_images" || action == "rollback_images_and_data"
+}
+
 type stackUpdateState struct {
-	health      stacks.MaintenanceHealthBaseline
-	hasBaseline bool
-	after       stacks.MaintenanceHealthReport
-	recovery    stacks.MaintenanceImageRecovery
-	images      stacks.MaintenanceRollback
-	prepared    bool
-	deployBegan bool
-	pullPending bool
-	failedStep  string
-	backup      backup.UpdateBackupResult
+	health        stacks.MaintenanceHealthBaseline
+	hasBaseline   bool
+	after         stacks.MaintenanceHealthReport
+	recovery      stacks.MaintenanceImageRecovery
+	images        stacks.MaintenanceRollback
+	prepared      bool
+	deployBegan   bool
+	pullPending   bool
+	failedStep    string
+	backup        backup.UpdateBackupResult
+	localRecovery backup.UpdateRecovery
 }
 
 func (s *Service) releaseRollback(ctx context.Context, job store.Job, step *store.JobEventStep, state *stackUpdateState) {
-	if !state.prepared {
-		return
+	if state.localRecovery.ID != "" {
+		if backups, ok := s.backups.(preUpdateRecovery); ok {
+			if err := backups.ReleaseUpdateRecovery(ctx, job, state.localRecovery.ID); err != nil {
+				_ = s.jobs.PublishEvent(ctx, job, "job_warning", "Local data recovery material was retained.", err.Error(), step)
+			} else {
+				state.localRecovery = backup.UpdateRecovery{}
+			}
+		}
 	}
-	if err := s.stackReader.ReleaseMaintenanceRollback(ctx, state.images); err != nil {
-		_ = s.jobs.PublishEvent(ctx, job, "job_warning", "Could not clean up saved rollback images.", err.Error(), step)
+	if state.prepared {
+		if err := s.stackReader.ReleaseMaintenanceRollback(ctx, state.images); err != nil {
+			_ = s.jobs.PublishEvent(ctx, job, "job_warning", "Could not clean up saved rollback images.", err.Error(), step)
+		} else {
+			state.prepared = false
+		}
 	}
-	state.prepared = false
 }
 
 func (s *Service) updateDashboardImageWarnings(ctx context.Context, job store.Job, step store.JobWorkflowStep, state *stackUpdateState, stepErr error) error {
 	if !state.hasBaseline || ctx.Err() != nil || errors.Is(stepErr, context.Canceled) {
 		return nil
 	}
-	if step.Action == "rollback_images" {
+	if isRollbackStep(step.Action) {
 		return s.stackReader.RecordMaintenanceImageFailure(ctx, job, state.health, state.recovery, state.pullPending)
 	}
 	// When the workflow will attempt recovery, take a single observation

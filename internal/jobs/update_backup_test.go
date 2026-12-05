@@ -64,3 +64,44 @@ func TestUpdateBackupMaintainsParentAndCaptureExclusion(t *testing.T) {
 		t.Fatalf("finished parent: %v", err)
 	}
 }
+
+func TestDataUpdateKeepsGlobalExclusionAfterChildTransferAndCompletion(t *testing.T) {
+	ctx := context.Background()
+	s := NewService(openJobsTestStore(t))
+	repo := BackupRepositoryResource("repo")
+	parent, err := s.StartWithResources(ctx, "", "update_stacks", "operator", GlobalResource())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProtected := func() {
+		t.Helper()
+		for _, resource := range []Resource{GlobalResource(), StackResource("new-writer"), DockerDaemonResource()} {
+			_, err := s.StartWithResources(ctx, "", "mutation", "other", resource)
+			var conflict *ResourceConflictError
+			if !errors.As(err, &conflict) || conflict.ConflictingJobID != parent.ID {
+				t.Fatalf("parent lost %s exclusion: %v", resource, err)
+			}
+		}
+	}
+	for range 2 {
+		child, err := s.StartBackupForUpdate(ctx, parent.ID, "app", repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertProtected()
+		if err := s.ReplaceResources(child.ID, repo); err != nil {
+			t.Fatal(err)
+		}
+		assertProtected()
+		if _, err := s.FinishSucceeded(ctx, child); err != nil {
+			t.Fatal(err)
+		}
+		assertProtected()
+	}
+	if _, err := s.FinishSucceeded(ctx, parent); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartWithResources(ctx, "", "mutation", "other", StackResource("new-writer")); err != nil {
+		t.Fatalf("completed parent still holds host: %v", err)
+	}
+}

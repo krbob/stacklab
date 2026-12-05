@@ -110,16 +110,24 @@ type JobWorkflow struct {
 }
 
 type JobWorkflowStep struct {
-	Action                string   `json:"action"`
-	State                 string   `json:"state"`
-	TargetStackID         string   `json:"target_stack_id,omitempty"`
-	TargetServiceNames    []string `json:"target_service_names,omitempty"`
-	BackupPlanID          string   `json:"backup_plan_id,omitempty"`
-	BackupPlanFingerprint string   `json:"backup_plan_fingerprint,omitempty"`
-	BackupSourceIDs       []string `json:"backup_source_ids,omitempty"`
-	BackupRunID           string   `json:"backup_run_id,omitempty"`
-	BackupDestinationID   string   `json:"backup_destination_id,omitempty"`
-	BackupSnapshotID      string   `json:"backup_snapshot_id,omitempty"`
+	Action                   string   `json:"action"`
+	State                    string   `json:"state"`
+	TargetStackID            string   `json:"target_stack_id,omitempty"`
+	TargetServiceNames       []string `json:"target_service_names,omitempty"`
+	BackupPlanID             string   `json:"backup_plan_id,omitempty"`
+	BackupPlanFingerprint    string   `json:"backup_plan_fingerprint,omitempty"`
+	BackupSourceIDs          []string `json:"backup_source_ids,omitempty"`
+	BackupRunID              string   `json:"backup_run_id,omitempty"`
+	BackupDestinationID      string   `json:"backup_destination_id,omitempty"`
+	BackupSnapshotID         string   `json:"backup_snapshot_id,omitempty"`
+	RollbackServiceNames     []string `json:"rollback_service_names,omitempty"`
+	RollbackDataServiceNames []string `json:"rollback_data_service_names,omitempty"`
+	RestoreSourceIDs         []string `json:"restore_source_ids,omitempty"`
+	DataLossConsent          bool     `json:"data_loss_consent,omitempty"`
+	RollbackRequireAll       bool     `json:"rollback_require_all,omitempty"`
+	UpdateRecoveryID         string   `json:"update_recovery_id,omitempty"`
+	DataRestored             bool     `json:"data_restored,omitempty"`
+	ProtectionBlockedReason  string   `json:"protection_blocked_reason,omitempty"`
 }
 
 type JobEvent struct {

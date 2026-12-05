@@ -10,6 +10,7 @@ import { PasswordSettingsSection } from '@/pages/settings/password-settings-sect
 import { SettingsCard } from '@/pages/settings/settings-card'
 import { SettingsDraftProvider } from '@/pages/settings/settings-draft-context'
 import { StacklabUpdateSection } from '@/pages/settings/stacklab-update-section'
+import { UpdateProtectionDefaultsSection } from '@/pages/settings/update-protection-defaults'
 
 const settingsSections = [
   { to: '/settings/security', label: 'Security' },
@@ -85,7 +86,10 @@ export function SettingsAutomationPage() {
 
 export function SettingsUpdatesPage() {
   return (
-    <div className="max-w-3xl">
+    <div className="max-w-3xl space-y-4">
+      <SettingsCard>
+        <UpdateProtectionDefaultsSection />
+      </SettingsCard>
       <SettingsCard>
         <StacklabUpdateSection />
       </SettingsCard>

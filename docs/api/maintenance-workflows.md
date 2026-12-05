@@ -190,11 +190,15 @@ failed check. Use an application-local test that can run during startup.
 If readiness verification fails, the job records the affected service and
 skips the optional prune. Independent stacks can continue.
 
-### Per-stack image rollback and backup
+### Update protection, images and approved data
 
-Open the stack's **Backups → Maintenance update protection** panel. Both options
-default to off. They apply independently to manual and scheduled maintenance
-when the workflow plans to deploy that stack.
+Open the stack's **Backups → Maintenance update protection** panel. Choose
+`inherit`, `off`, `image`, or `image_and_data`, with optional overrides per
+Compose service. **Settings → Updates** supplies the global default (initially
+`off`); existing legacy policies keep their explicit choice. These settings apply
+to manual and scheduled maintenance when deployment is planned. **Maintenance →
+Update protection** reviews existing settings and applies a mode to selected or
+all stacks without editing them individually.
 
 - **Automatic image rollback** captures the exact local image ID and running
   replica count of each included, previously healthy service. A Docker or HTTP
@@ -220,6 +224,28 @@ override and checks their original image IDs, replica counts and readiness.
 Choose this option for applications whose previous version can safely open the
 data left by the new version. Data migrations and writes made during the update
 require their own recovery decision.
+
+In `image_and_data` mode, Stacklab retains the approved captured archives locally
+before staging cleanup and verifies their checksums. Every protected service
+must have eligible original images before deployment; all writers of selected
+sources must belong to this stack and its protected services. The parent job
+holds host mutation exclusion throughout capture, deployment and recovery.
+Repository-only transfers remain independently serialized.
+
+If a data-protected service regresses, recovery first ensures original images
+are available locally, stops the coupled data services and all selected-source
+writers, restores the exact approved directory contents, then recreates those
+services using original images and verifies readiness. Recovery uses neither the
+registry nor the remote backup repository. Files created after capture disappear;
+post-capture writes are lost, as acknowledged by the saved consent. Unselected
+sources (for example media downloads or query history) are not restored. Failure
+to stop writers or apply data prevents starting the old version against uncertain
+data. Automatic recovery does not repair hardware, network or host failures.
+
+The `rollback_images_and_data` step persists `update_recovery_id` and
+`data_restored`. The latter reports whether data was actually restored, because
+an independent image-only sibling failure may require only image rollback.
+Notifications distinguish verified recovery from a failed recovery attempt.
 
 The job keeps its failed update status even after successful image recovery.
 Its `rollback_images` step records the recovery outcome. The stack definition
@@ -279,16 +305,44 @@ Failure semantics:
 
 ## `GET` and `PUT /api/stacks/{stackId}/update-protection`
 
-`GET` returns the saved policy and its `revision`. Include this revision in
-`PUT` to prevent a stale edit from overwriting a newer policy. On HTTP 409,
-reload the settings and review the change. `PUT` replaces the policy and
-requires the boolean `auto_rollback`. To require a backup, send the selected plan's
-`backup_plan_id`, complete `backup_source_ids` and current
-`backup_plan_fingerprint`. The stack coverage API exposes the fingerprint as
-`update_backup_fingerprint` on each eligible plan. To clear the backup
-requirement, omit the three backup fields. The admitted maintenance job uses
-the policy saved when it was created. Removing the stack definition resets its
-policy so a new stack created with the same ID starts with protection disabled.
+`GET` returns the saved policy plus `revision`, `defaults_revision`, resolved
+`effective_services`, `recovery_group` and `blocked_reasons`. Advanced `PUT`
+requests require both revisions; HTTP 409 means reload and review. `mode` accepts
+`inherit`, `off`, `image` and `image_and_data`; `service_modes` maps Compose service
+names to the same choices. An inherited service follows its stack's resolved mode.
+Legacy `auto_rollback` requests remain supported, but `mode` takes precedence.
+
+To require a backup, include `backup_plan_id`, the complete `backup_source_ids`
+and `backup_plan_fingerprint` (`update_backup_fingerprint` from stack coverage).
+For data rollback, also include the approved subset `restore_source_ids` and
+`data_loss_consent: true`. Only complete directory sources of kind `managed_config`
+or `service_mount`, without exclusions, in a `stop` consistency plan qualify.
+Stack definitions may be backed up but are never automatically applied.
+Unsupported or incomplete data protection blocks that stack's deployment;
+independent stacks continue. A partial update cannot omit a data recovery group
+member. Updating only an independent image-only service does not restore data.
+
+A policy has one coupled data recovery group per stack and one backup plan.
+The workflow freezes its modes, source selection and consent at admission.
+Deleting the stack definition removes its policy; a newly created stack inherits
+the current global default. New mounts and services are never automatically
+approved as restore targets.
+
+## Global defaults and bulk protection
+
+- `GET /api/settings/update-protection` returns `{revision, mode}`.
+- `PUT /api/settings/update-protection` requires that revision and a mode of
+  `off`, `image`, or `image_and_data`. Changing the default leaves explicit
+  stack and service overrides intact. Inherited data protection still needs a
+  valid plan, restore scope and consent before deployment can run.
+- `POST /api/settings/update-protection/bulk-preview` accepts
+  `{target: {mode: "all" | "selected", stack_ids?: [...]}, mode?, data_loss_consent?}`.
+  It returns per-stack policies, warnings and errors, preserving existing plans,
+  restore scopes and service overrides. It never guesses a plan or approves data.
+- `POST /api/settings/update-protection/bulk-apply` takes the exact reviewed
+  `{items: [{stack_id, policy}]}` including both revisions. Each result reports
+  its own status; conflicts do not erase other successful changes. New stacks
+  created after preview are not silently included. Each batch supports 200 stacks.
 
 ## `POST /api/maintenance/update-stacks`
 

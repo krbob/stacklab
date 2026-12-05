@@ -3,6 +3,8 @@ package backup
 import (
 	"archive/tar"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -486,6 +488,10 @@ func (c *NativeCapture) PreviewRestore(ctx context.Context, manifest Manifest, m
 }
 
 func (c *NativeCapture) prepareRestoreArchive(ctx context.Context, archive string, mapping RestoreMapping) (string, error) {
+	return c.prepareRestoreArchiveChecked(ctx, archive, mapping, "")
+}
+
+func (c *NativeCapture) prepareRestoreArchiveChecked(ctx context.Context, archive string, mapping RestoreMapping, expectedSHA256 string) (string, error) {
 	input, err := os.Open(archive)
 	if err != nil {
 		return "", err
@@ -500,6 +506,10 @@ func (c *NativeCapture) prepareRestoreArchive(ctx context.Context, archive strin
 	cmd := exec.CommandContext(ctx, name, args...)
 	configureCaptureProcess(cmd)
 	cmd.Stdin = input
+	hash := sha256.New()
+	if expectedSHA256 != "" {
+		cmd.Stdin = io.TeeReader(input, hash)
+	}
 	output := limitedio.NewBuffer(4096)
 	diagnostic := limitedio.NewBuffer(8192)
 	cmd.Stdout = output
@@ -510,6 +520,11 @@ func (c *NativeCapture) prepareRestoreArchive(ctx context.Context, archive strin
 	token := strings.TrimSpace(output.String())
 	if len(token) != 48 || strings.Trim(token, "0123456789abcdef") != "" {
 		return "", errors.New("helper returned an invalid prepared recovery token")
+	}
+	if expectedSHA256 != "" && hex.EncodeToString(hash.Sum(nil)) != expectedSHA256 {
+		releaseCtx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		return "", errors.Join(errors.New("recovery archive changed while preparing immutable helper input"), c.preparedRestoreCommand(releaseCtx, "release-restore", token))
 	}
 	return token, nil
 }
@@ -537,12 +552,61 @@ func (c *NativeCapture) checkPreparedRestores(ctx context.Context, mappings []Re
 }
 
 func (c *NativeCapture) ApplyRestore(ctx context.Context, manifest Manifest, mappings []RestoreMapping, restoredDirectory, runID string, resumeServices bool) (err error) {
-	if err = c.Recover(ctx); err != nil {
-		return err
+	return c.applyRestore(ctx, manifest, mappings, restoredDirectory, runID, resumeServices, nil)
+}
+
+type updateRecoveryWriterGuard struct {
+	stackID  string
+	services []string
+}
+
+// ApplyUpdateRecovery is the maintenance-only entry point. Its authorization is
+// the persisted policy/capture scope, never an HTTP review token. It does not
+// stop or start containers, including during failure cleanup or reconciliation.
+func (c *NativeCapture) ApplyUpdateRecovery(ctx context.Context, manifest Manifest, mappings []RestoreMapping, restoredDirectory, runID, stackID string, services []string) error {
+	return c.applyRestore(ctx, manifest, mappings, restoredDirectory, runID, false, &updateRecoveryWriterGuard{stackID: stackID, services: services})
+}
+
+func (c *NativeCapture) applyRestore(ctx context.Context, manifest Manifest, mappings []RestoreMapping, restoredDirectory, runID string, resumeServices bool, guard *updateRecoveryWriterGuard) (err error) {
+	if guard == nil {
+		if err = c.Recover(ctx); err != nil {
+			return err
+		}
+	} else {
+		journals, journalErr := c.RecoveryJournals(ctx)
+		if journalErr != nil {
+			return journalErr
+		}
+		if len(journals) != 0 {
+			return errors.New("automatic data recovery is blocked by an unfinished recovery journal")
+		}
 	}
 	preview, err := c.PreviewRestore(ctx, manifest, mappings)
 	if err != nil {
 		return err
+	}
+	checkGuard := func() error {
+		if guard == nil {
+			return nil
+		}
+		current, checkErr := c.PreviewRestore(ctx, manifest, mappings)
+		if checkErr != nil {
+			return checkErr
+		}
+		for i, mapping := range current.Mappings {
+			if mapping.Target != mappings[i].Target || mapping.Mode != "replace" {
+				return errors.New("automatic recovery target or exact replacement scope changed")
+			}
+		}
+		return validateUpdateRecoveryWriters(current.Writers, guard.stackID, guard.services, true)
+	}
+	if guard != nil {
+		if err = validateUpdateRecoveryWriters(preview.Writers, guard.stackID, guard.services, true); err != nil {
+			return err
+		}
+		if err = checkGuard(); err != nil {
+			return err
+		}
 	}
 	sources := map[string]ManifestSource{}
 	for _, source := range manifest.Sources {
@@ -563,11 +627,15 @@ func (c *NativeCapture) ApplyRestore(ctx context.Context, manifest Manifest, map
 	// The root helper reads caller-opened bytes through stdin. Custom isolated
 	// targets are supported without granting arbitrary root archive reads.
 	for _, mapping := range preview.Mappings {
-		archive, pathErr := ManifestArchivePath(restoredDirectory, sources[mapping.SourceID])
+		source := sources[mapping.SourceID]
+		archive, pathErr := ManifestArchivePath(restoredDirectory, source)
 		if pathErr != nil {
 			return pathErr
 		}
-		token, prepareErr := c.prepareRestoreArchive(ctx, archive, mapping)
+		if guard != nil && len(source.recoverySHA256) != 64 {
+			return errors.New("automatic recovery requires a verified archive checksum")
+		}
+		token, prepareErr := c.prepareRestoreArchiveChecked(ctx, archive, mapping, source.recoverySHA256)
 		if prepareErr != nil {
 			return prepareErr
 		}
@@ -578,6 +646,11 @@ func (c *NativeCapture) ApplyRestore(ctx context.Context, manifest Manifest, map
 	}
 	writers := uniqueRunningWriters([]ManifestSource{{Writers: preview.Writers}})
 	journal := newStopJournal(runID, writers)
+	if guard != nil {
+		// Keep the affected, already-stopped services visible in an interrupted
+		// restore journal, without creating any intent to restart them.
+		journal = newStopJournal(runID, dedupeConsumers(preview.Writers))
+	}
 	journal.PreparedTokens = tokens
 	if err = c.saveStopJournal(journal); err != nil {
 		return err
@@ -591,6 +664,9 @@ func (c *NativeCapture) ApplyRestore(ctx context.Context, manifest Manifest, map
 			err = errors.Join(err, c.resume(resumeCtx, journal))
 		} else if err == nil {
 			err = c.removeJournal(runID)
+			if err != nil && guard != nil {
+				keepPrepared = true
+			}
 		} else {
 			keepPrepared = true
 			err = fmt.Errorf("restore incomplete; affected services remain stopped; recovery journal and helper rollback records are retained: %w", err)
@@ -606,12 +682,18 @@ func (c *NativeCapture) ApplyRestore(ctx context.Context, manifest Manifest, map
 	if err = c.checkPreparedRestores(ctx, preview.Mappings, tokens); err != nil {
 		return err
 	}
+	if err = checkGuard(); err != nil {
+		return err
+	}
 	journal.HoldStopped = true
 	if err = c.saveStopJournal(journal); err != nil {
 		return err
 	}
 	writesStarted = true
 	for _, mapping := range preview.Mappings {
+		if err = checkGuard(); err != nil {
+			return err
+		}
 		if err = c.preparedRestoreCommand(ctx, "apply-restore", tokens[mapping.SourceID]); err != nil {
 			return err
 		}

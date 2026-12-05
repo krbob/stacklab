@@ -24,6 +24,10 @@ type maintenanceController struct {
 func (c *maintenanceController) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/stacks/{stackId}/update-protection", c.withAuth(c.handleUpdateProtection))
 	mux.HandleFunc("PUT /api/stacks/{stackId}/update-protection", c.withAuth(c.handleUpdateProtection))
+	mux.HandleFunc("GET /api/settings/update-protection", c.withAuth(c.handleUpdateProtectionDefaults))
+	mux.HandleFunc("PUT /api/settings/update-protection", c.withAuth(c.handleUpdateProtectionDefaults))
+	mux.HandleFunc("POST /api/settings/update-protection/bulk-preview", c.withAuth(c.handleUpdateProtectionBulkPreview))
+	mux.HandleFunc("POST /api/settings/update-protection/bulk-apply", c.withAuth(c.handleUpdateProtectionBulkApply))
 	mux.HandleFunc("POST /api/maintenance/update-stacks", c.withAuth(c.handleUpdateStacksMaintenance))
 	mux.HandleFunc("GET /api/maintenance/images", c.withAuth(c.handleMaintenanceImages))
 	mux.HandleFunc("GET /api/templates", c.withAuth(c.handleTemplates))
@@ -49,24 +53,30 @@ func (c *maintenanceController) handleUpdateProtection(w http.ResponseWriter, r 
 			return
 		}
 		var input struct {
-			ExpectedRevision      *string  `json:"revision"`
-			AutoRollback          *bool    `json:"auto_rollback"`
-			BackupPlanID          string   `json:"backup_plan_id"`
-			BackupSourceIDs       []string `json:"backup_source_ids"`
-			BackupPlanFingerprint string   `json:"backup_plan_fingerprint"`
+			maintenancejobs.UpdateProtectionPolicy
+			AutoRollback *bool `json:"auto_rollback"`
 		}
 		if err := decodeJSON(w, r, &input); err != nil {
 			writeDecodeJSONError(w, err)
 			return
 		}
-		if input.AutoRollback == nil {
+		if input.AutoRollback == nil && input.Mode == "" {
 			writeError(w, http.StatusBadRequest, "validation_failed", "Specify whether automatic image rollback is enabled.", nil)
 			return
 		}
-		policy, err = c.maintenanceJobs.SetUpdateProtectionIfCurrent(r.Context(), stackID, maintenancejobs.UpdateProtectionPolicy{
-			AutoRollback: *input.AutoRollback, BackupPlanID: input.BackupPlanID, BackupSourceIDs: input.BackupSourceIDs,
-			BackupPlanFingerprint: input.BackupPlanFingerprint,
-		}, input.ExpectedRevision)
+		advanced := input.Mode != "" || input.ServiceModes != nil || len(input.RestoreSourceIDs) != 0 || input.DataLossConsent
+		if advanced && (input.Revision == "" || input.DefaultsRevision == "") {
+			writeError(w, http.StatusBadRequest, "validation_failed", "Review the current stack policy and global defaults before saving a recovery mode.", nil)
+			return
+		}
+		if input.AutoRollback != nil {
+			input.UpdateProtectionPolicy.AutoRollback = *input.AutoRollback
+		}
+		var expected *string
+		if input.Revision != "" {
+			expected = &input.Revision
+		}
+		policy, err = c.maintenanceJobs.SetUpdateProtectionIfCurrent(r.Context(), stackID, input.UpdateProtectionPolicy, expected)
 	} else {
 		policy, err = c.maintenanceJobs.GetUpdateProtection(r.Context(), stackID)
 	}
@@ -88,6 +98,7 @@ func (c *maintenanceController) handleUpdateProtection(w http.ResponseWriter, r 
 		now := time.Now().UTC()
 		if err := c.audit.RecordSystemEvent(r.Context(), "update_protection", "local", "succeeded", now, &now, map[string]any{
 			"stack_id": stackID, "auto_rollback": policy.AutoRollback, "backup_plan_id": policy.BackupPlanID, "backup_source_ids": policy.BackupSourceIDs,
+			"mode": policy.Mode, "service_modes": policy.ServiceModes, "restore_source_ids": policy.RestoreSourceIDs, "data_loss_consent": policy.DataLossConsent,
 		}); err != nil {
 			c.logger.Warn("record update protection audit failed", "stack_id", stackID, "err", err)
 		}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"stacklab/internal/audit"
+	"stacklab/internal/backup"
 	"stacklab/internal/jobs"
 	"stacklab/internal/maintenance"
 	"stacklab/internal/stacks"
@@ -286,6 +287,15 @@ func (s *Service) StartUpdate(ctx context.Context, request UpdateRequest, reques
 		workflow = markWorkflowRunning(workflow, 0)
 	}
 	resources := jobs.StackResources(resourceStackIDs)
+	// Data recovery replaces directories shared by Docker writers. Keep host
+	// mutations excluded from capture through verification, including while the
+	// child backup releases its capture lease to upload the snapshot.
+	for _, step := range workflow {
+		if step.Action == "rollback_images_and_data" {
+			resources = []jobs.Resource{jobs.GlobalResource()}
+			break
+		}
+	}
 	if len(resources) == 0 {
 		resources = []jobs.Resource{jobs.GlobalResource()}
 	}
@@ -321,7 +331,7 @@ func (s *Service) ExecuteUpdate(ctx context.Context, job store.Job, run UpdateRu
 	// changed containers. Keep the saved images for operator recovery then.
 	defer func() {
 		for _, state := range states {
-			if state.prepared && !state.deployBegan {
+			if (state.prepared || state.localRecovery.ID != "") && !state.deployBegan {
 				finishCtx, finishCancel := jobFinalizationContext()
 				s.releaseRollback(finishCtx, job, nil, state)
 				finishCancel()
@@ -337,7 +347,7 @@ func (s *Service) ExecuteUpdate(ctx context.Context, job store.Job, run UpdateRu
 			states[step.TargetStackID] = state
 		}
 		if reason := updateStepSkipReason(step, failures, blockedStacks); reason != "" {
-			if step.Action == "rollback_images" {
+			if isRollbackStep(step.Action) {
 				s.releaseRollback(ctx, job, workflowStepRef(workflow, index), state)
 			}
 			workflow = markWorkflowState(workflow, index, "skipped")
@@ -372,19 +382,28 @@ func (s *Service) ExecuteUpdate(ctx context.Context, job store.Job, run UpdateRu
 			workflow[index].BackupRunID = state.backup.RunID
 			workflow[index].BackupDestinationID = state.backup.DestinationID
 			workflow[index].BackupSnapshotID = state.backup.SnapshotID
+			workflow[index].UpdateRecoveryID = state.localRecovery.ID
 		}
-		rollbackUnneeded := step.Action == "rollback_images" && errors.Is(runErr, stacks.ErrMaintenanceRollbackNotApplicable)
-		rollbackSkipped := rollbackUnneeded || (step.Action == "rollback_images" && errors.Is(runErr, stacks.ErrMaintenanceRollbackUncertain))
+		if isRollbackStep(step.Action) {
+			workflow[index].DataRestored = state.recovery.DataRestored
+			workflow[index].UpdateRecoveryID = state.localRecovery.ID
+		}
+		rollbackUnneeded := isRollbackStep(step.Action) && errors.Is(runErr, stacks.ErrMaintenanceRollbackNotApplicable)
+		rollbackSkipped := rollbackUnneeded || (isRollbackStep(step.Action) && errors.Is(runErr, stacks.ErrMaintenanceRollbackUncertain))
 		if rollbackSkipped {
 			_ = s.jobs.PublishEvent(ctx, job, "job_warning", "Image rollback skipped.", runErr.Error(), workflowStepRef(workflow, index))
 		}
-		if step.Action == "rollback_images" && (runErr == nil || rollbackUnneeded) {
+		if isRollbackStep(step.Action) && (runErr == nil || rollbackUnneeded) {
 			s.releaseRollback(ctx, job, workflowStepRef(workflow, index), state)
 		}
-		if step.Action == "rollback_images" && runErr == nil {
+		if isRollbackStep(step.Action) && runErr == nil {
 			for index := range failures {
 				if failures[index].StackID == step.TargetStackID {
-					failures[index].Message += " Previous images restored and verified."
+					if state.recovery.DataRestored {
+						failures[index].Message += " Approved data recovery and previous images verified."
+					} else {
+						failures[index].Message += " Previous images restored and verified."
+					}
 				}
 			}
 		}
@@ -730,6 +749,9 @@ func (s *Service) buildUpdateWorkflow(ctx context.Context, stackIDs []string, se
 func (s *Service) runUpdateWorkflowStep(ctx context.Context, job store.Job, step store.JobWorkflowStep, stepRef *store.JobEventStep, run UpdateRun, state *stackUpdateState) (string, error) {
 	switch step.Action {
 	case "verify_before":
+		if step.ProtectionBlockedReason != "" {
+			return "", fmt.Errorf("update protection requires attention: %s", step.ProtectionBlockedReason)
+		}
 		baseline, output, err := s.stackReader.CaptureMaintenanceHealth(ctx, step.TargetStackID, step.TargetServiceNames)
 		if err == nil {
 			state.health, state.hasBaseline = baseline, true
@@ -750,6 +772,27 @@ func (s *Service) runUpdateWorkflowStep(ctx context.Context, job store.Job, step
 		if s.backups == nil {
 			return "", errors.New("required pre-update backup is unavailable")
 		}
+		if len(step.RollbackDataServiceNames) > 0 {
+			backups, ok := s.backups.(preUpdateRecovery)
+			if !ok {
+				return "", errors.New("required local data recovery is unavailable")
+			}
+			recovery, err := backups.PrepareUpdateRecovery(ctx, job, backup.UpdateRecoveryRequest{
+				StackID: step.TargetStackID, PlanID: step.BackupPlanID,
+				ExpectedFingerprint: step.BackupPlanFingerprint, SourceIDs: step.BackupSourceIDs,
+				RestoreSourceIDs: step.RestoreSourceIDs, ExpectedServices: step.RollbackServiceNames,
+				AllowDataLoss: step.DataLossConsent,
+			})
+			state.localRecovery = recovery
+			state.backup = backup.UpdateBackupResult{RunID: recovery.RunID, DestinationID: recovery.DestinationID, SnapshotID: recovery.SnapshotID}
+			if err != nil {
+				return "", err
+			}
+			if recovery.ID == "" || recovery.RunID == "" || recovery.DestinationID == "" || recovery.SnapshotID == "" {
+				return "", errors.New("required local data recovery has no verified recovery reference")
+			}
+			return fmt.Sprintf("Verified backup %s and retained local recovery %s for approved sources. Recovery does not require the repository or network.", recovery.RunID, recovery.ID), nil
+		}
 		result, err := s.backups.CreateUpdateBackup(ctx, job, step.TargetStackID, step.BackupPlanID, step.BackupSourceIDs, step.BackupPlanFingerprint)
 		state.backup = result
 		if err != nil {
@@ -763,7 +806,20 @@ func (s *Service) runUpdateWorkflowStep(ctx context.Context, job store.Job, step
 		if !state.hasBaseline {
 			return "", errors.New("missing pre-update health observations for image rollback")
 		}
-		images, summary, err := s.stackReader.PrepareMaintenanceRollback(ctx, job.ID, state.health)
+		var images stacks.MaintenanceRollback
+		var summary string
+		var err error
+		if reader, ok := s.stackReader.(selectedRollbackReader); ok {
+			var required []string
+			if step.RollbackRequireAll {
+				required = step.RollbackServiceNames
+			}
+			images, summary, err = reader.PrepareMaintenanceRollbackForServices(ctx, job.ID, state.health, step.RollbackServiceNames, required)
+		} else if step.RollbackRequireAll {
+			return "", errors.New("required recovery group verification is unavailable")
+		} else {
+			images, summary, err = s.stackReader.PrepareMaintenanceRollback(ctx, job.ID, state.health)
+		}
 		if err == nil {
 			state.images, state.prepared = images, true
 			if images.Warning != "" {
@@ -771,11 +827,25 @@ func (s *Service) runUpdateWorkflowStep(ctx context.Context, job store.Job, step
 			}
 		}
 		return summary, err
-	case "rollback_images":
+	case "rollback_images", "rollback_images_and_data":
 		if !state.prepared {
 			return "", errors.New("missing prepared images for rollback")
 		}
-		recovery, err := s.stackReader.RollbackMaintenanceImages(ctx, state.images, state.after, state.failedStep == "up")
+		var recovery stacks.MaintenanceImageRecovery
+		var err error
+		if step.Action == "rollback_images_and_data" {
+			backups, backupsOK := s.backups.(preUpdateRecovery)
+			reader, readerOK := s.stackReader.(selectedRollbackReader)
+			if !backupsOK || !readerOK || state.localRecovery.ID == "" || !step.DataLossConsent {
+				return "", errors.New("approved local data recovery is unavailable; original images and data retained")
+			}
+			dataServices := dedupeSortedStrings(append(append([]string(nil), step.RollbackDataServiceNames...), state.localRecovery.WriterServices...))
+			recovery, err = reader.RollbackMaintenanceImagesAndData(ctx, state.images, state.after, state.failedStep == "up", dataServices, func(restoreCtx context.Context) error {
+				return backups.RestoreUpdateRecovery(restoreCtx, job, state.localRecovery.ID)
+			})
+		} else {
+			recovery, err = s.stackReader.RollbackMaintenanceImages(ctx, state.images, state.after, state.failedStep == "up")
+		}
 		state.recovery = recovery
 		return recovery.Summary, err
 	case "up":
@@ -852,7 +922,7 @@ func updateStepSkipReason(step store.JobWorkflowStep, failures []updateStepFailu
 	if step.Action == "prune" && len(failures) > 0 {
 		return "Skipped prune because one or more stack updates failed."
 	}
-	if step.Action == "rollback_images" {
+	if isRollbackStep(step.Action) {
 		failure := blockedStacks[step.TargetStackID]
 		if failure.Action == "verify_after" || failure.Action == "up" {
 			return ""
@@ -1088,6 +1158,8 @@ func maintenanceActionLabel(action string) string {
 		return "Save previous images"
 	case "rollback_images":
 		return "Restore and verify previous images"
+	case "rollback_images_and_data":
+		return "Restore approved data and previous images"
 	case "verify_before":
 		return "Pre-update health check"
 	case "verify_after":
@@ -1118,7 +1190,7 @@ func maintenanceActionLabel(action string) string {
 }
 
 func updateStepInvalidatesImageUpdates(action string) bool {
-	return action == "pull" || action == "build" || action == "rollback_images"
+	return action == "pull" || action == "build" || isRollbackStep(action)
 }
 
 func buildPruneWorkflow(scope maintenance.PruneScope) []store.JobWorkflowStep {

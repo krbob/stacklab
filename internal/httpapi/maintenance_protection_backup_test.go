@@ -128,6 +128,12 @@ exit 1
 		t.Fatal("saved protection is missing a new revision")
 	}
 	approved.Revision = saved.Revision
+	approved.Mode, approved.EffectiveMode = maintenancejobs.ProtectionImage, maintenancejobs.ProtectionImage
+	approved.DefaultsRevision, approved.DefaultsMode = initial.DefaultsRevision, initial.DefaultsMode
+	if len(saved.EffectiveServices) != 1 || !strings.Contains(strings.Join(saved.EffectiveServices[0].BlockedReasons, " "), "confirmed readiness") {
+		t.Fatalf("missing runtime must report image recovery ineligibility without blocking legacy approval: %+v", saved)
+	}
+	approved.EffectiveServices = []maintenancejobs.UpdateProtectionService{{Name: "app", Mode: maintenancejobs.ProtectionImage, Readiness: "missing", BlockedReasons: saved.EffectiveServices[0].BlockedReasons}}
 	if !reflect.DeepEqual(saved, approved) {
 		t.Fatalf("saved protection: %+v, want %+v", saved, approved)
 	}
@@ -161,6 +167,8 @@ exit 1
 		t.Fatal(err)
 	}
 	restored.Revision = revision
+	approved.EffectiveMode, approved.DefaultsRevision, approved.DefaultsMode = "", "", ""
+	approved.EffectiveServices = nil
 	if !reflect.DeepEqual(restored, approved) {
 		t.Fatalf("snapshot lost protection settings: %+v", restored)
 	}

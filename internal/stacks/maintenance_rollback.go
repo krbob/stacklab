@@ -57,51 +57,40 @@ type MaintenanceRollback struct {
 func (r MaintenanceRollback) Eligible() bool { return len(r.manifest.Services) > 0 }
 
 func (s *ServiceReader) PrepareMaintenanceRollback(ctx context.Context, jobID string, baseline MaintenanceHealthBaseline) (MaintenanceRollback, string, error) {
+	return s.prepareMaintenanceRollback(ctx, jobID, baseline, nil, nil)
+}
+
+// PrepareMaintenanceRollbackForServices freezes only the protected services.
+// Required services must all have verified, uniform original images; otherwise
+// the update stops before deployment instead of silently weakening protection.
+func (s *ServiceReader) PrepareMaintenanceRollbackForServices(ctx context.Context, jobID string, baseline MaintenanceHealthBaseline, names, required []string) (MaintenanceRollback, string, error) {
+	return s.prepareMaintenanceRollback(ctx, jobID, baseline, names, required)
+}
+
+func (s *ServiceReader) prepareMaintenanceRollback(ctx context.Context, jobID string, baseline MaintenanceHealthBaseline, selected, required []string) (MaintenanceRollback, string, error) {
 	var r MaintenanceRollback
 	if !rollbackJobID.MatchString(jobID) || !IsValidStackID(baseline.stackID) || baseline.configDigest == "" {
 		return r, "", errors.New("invalid rollback job or health baseline")
 	}
 	r.baseline = baseline
 	r.manifest = rollbackManifest{Job: jobID, Stack: baseline.stackID, Project: baseline.project, Definition: baseline.configDigest, Services: map[string]rollbackService{}}
-	resolved, err := s.maintenanceHealthConfig(ctx, baseline.stackID, baseline.serviceNames)
-	if err != nil || contentSHA256(string(resolved)) != baseline.configDigest {
-		return MaintenanceRollback{}, "", errors.New("Compose configuration changed since the pre-update health check")
+	review, err := s.reviewMaintenanceRollbackBaseline(ctx, baseline, selected)
+	if err != nil {
+		return MaintenanceRollback{}, "", err
 	}
-	canonical, prior, err := s.rollbackConfigHashes(ctx, baseline, resolved)
-	if ctx.Err() != nil {
-		return MaintenanceRollback{}, "", ctx.Err()
-	}
-	var skipped, drifted, unverifiable []string
-	for _, name := range slices.Sorted(maps.Keys(baseline.targets)) {
+	for _, name := range review.services {
 		health := baseline.before[name]
-		target := baseline.targets[name]
-		if !health.ready || health.unverified || health.instances == 0 || target.completionExpected || health.instances != health.containerCount || (target.explicitScale && target.replicas != health.instances) || !rollbackImageID.MatchString(health.imageID) {
-			skipped = append(skipped, name)
-			continue
-		}
-		if err != nil || !validServiceHash.MatchString(health.configHash) || canonical[name] == "" || target.externalDefinitions {
-			unverifiable = append(unverifiable, name)
-			continue
-		}
-		if health.resourceDrift || (health.configHash != canonical[name] && health.configHash != prior[name]) {
-			drifted = append(drifted, name)
-			continue
-		}
 		key := sha256.Sum256([]byte(jobID + "\x00" + baseline.stackID + "\x00" + health.imageID))
-		tag := fmt.Sprintf("stacklab.local/maintenance-rollback:%x-%s", key[:16], canonical[name])
+		tag := fmt.Sprintf("stacklab.local/maintenance-rollback:%x-%s", key[:16], review.canonical[name])
 		r.manifest.Services[name] = rollbackService{Image: health.imageID, Tag: tag, Replicas: health.instances}
 	}
-	summary := ""
-	if len(skipped) > 0 {
-		summary = "No verified uniform running image for " + strings.Join(skipped, ", ") + ". "
-	}
-	if len(drifted) > 0 {
-		summary += "Working Compose configuration differs from the deployed configuration for " + strings.Join(drifted, ", ") + ". These services are excluded from image rollback. "
-	}
-	if len(unverifiable) > 0 {
-		summary += "Could not verify the deployed Compose configuration for " + strings.Join(unverifiable, ", ") + ". These services are excluded from image rollback. "
-	}
+	summary := review.summary
 	r.Warning = strings.TrimSpace(summary)
+	for _, name := range required {
+		if _, ok := r.manifest.Services[name]; !ok {
+			return MaintenanceRollback{}, summary, fmt.Errorf("required rollback is unavailable for service %s: %s", name, strings.TrimSpace(summary))
+		}
+	}
 	if !r.Eligible() {
 		return r, summary + "No images eligible for automatic rollback.", nil
 	}
@@ -317,13 +306,25 @@ func (s *ServiceReader) rollbackComposeCommand(ctx context.Context, r Maintenanc
 // MaintenanceImageRecovery identifies the services restored and verified together.
 // The value is the pre-recovery candidate ID when all observed replicas agreed.
 type MaintenanceImageRecovery struct {
-	Summary  string
-	restored map[string]string
+	Summary      string
+	DataRestored bool
+	restored     map[string]string
 }
 
 // RollbackMaintenanceImages restores changed eligible services as one deployment
 // unit. Healthy dependencies that also changed can be coupled to the failed service.
 func (s *ServiceReader) RollbackMaintenanceImages(ctx context.Context, r MaintenanceRollback, failed MaintenanceHealthReport, upFailed bool) (MaintenanceImageRecovery, error) {
+	return s.rollbackMaintenanceImages(ctx, r, failed, upFailed, nil, nil)
+}
+
+// RollbackMaintenanceImagesAndData runs the approved local data recovery only
+// after independently confirming a regression and validating saved images.
+// Data writers remain stopped if restore fails. No registry access is needed.
+func (s *ServiceReader) RollbackMaintenanceImagesAndData(ctx context.Context, r MaintenanceRollback, failed MaintenanceHealthReport, upFailed bool, dataServices []string, restore func(context.Context) error) (MaintenanceImageRecovery, error) {
+	return s.rollbackMaintenanceImages(ctx, r, failed, upFailed, dataServices, restore)
+}
+
+func (s *ServiceReader) rollbackMaintenanceImages(ctx context.Context, r MaintenanceRollback, failed MaintenanceHealthReport, upFailed bool, dataServices []string, restore func(context.Context) error) (MaintenanceImageRecovery, error) {
 	if !r.Eligible() {
 		return MaintenanceImageRecovery{}, ErrMaintenanceRollbackNotApplicable
 	}
@@ -363,15 +364,65 @@ func (s *ServiceReader) RollbackMaintenanceImages(ctx context.Context, r Mainten
 		}
 		return MaintenanceImageRecovery{}, ErrMaintenanceRollbackNotApplicable
 	}
+	restoreData := false
+	for _, name := range changed {
+		restoreData = restoreData || slices.Contains(dataServices, name)
+	}
+	if restoreData {
+		if restore == nil {
+			return MaintenanceImageRecovery{}, errors.New("approved local data recovery is unavailable; recovery material retained")
+		}
+		// All services in the approved data group share one recovery point.
+		// Include unchanged images too: they may have written shared data while
+		// the candidate was being verified.
+		for _, name := range dataServices {
+			if _, ok := r.manifest.Services[name]; !ok {
+				return MaintenanceImageRecovery{}, fmt.Errorf("no saved original image for data recovery service %s", name)
+			}
+			if !slices.Contains(changed, name) {
+				changed = append(changed, name)
+			}
+		}
+		slices.Sort(changed)
+		if err := r.ensureOriginalImages(ctx); err != nil {
+			return MaintenanceImageRecovery{}, fmt.Errorf("cannot recover original images before restoring data: %w", err)
+		}
+		if err := s.stopRollbackGroup(ctx, r, changed); err != nil {
+			return MaintenanceImageRecovery{}, err
+		}
+		if err := restore(ctx); err != nil {
+			return MaintenanceImageRecovery{}, fmt.Errorf("local data recovery failed; services remain stopped and recovery material is retained: %w", err)
+		}
+	}
 	err = s.restoreRollbackGroup(ctx, r, changed)
 	if err != nil {
-		return MaintenanceImageRecovery{}, fmt.Errorf("rollback of %s failed, original images retained in %s: %w", strings.Join(changed, ", "), r.dir, err)
+		return MaintenanceImageRecovery{DataRestored: restoreData}, fmt.Errorf("rollback of %s failed, original images retained in %s: %w", strings.Join(changed, ", "), r.dir, err)
 	}
 	restored := make(map[string]string, len(changed))
 	for _, name := range changed {
 		restored[name] = current[name].imageID
 	}
-	return MaintenanceImageRecovery{Summary: "Restored original image IDs and verified readiness for " + strings.Join(changed, ", ") + ".", restored: restored}, nil
+	summary := "Restored original image IDs and verified readiness for " + strings.Join(changed, ", ") + "."
+	if restoreData {
+		summary = "Restored the approved pre-update data and original image IDs, then verified readiness for " + strings.Join(changed, ", ") + "."
+	}
+	return MaintenanceImageRecovery{Summary: summary, DataRestored: restoreData, restored: restored}, nil
+}
+
+func (s *ServiceReader) stopRollbackGroup(ctx context.Context, r MaintenanceRollback, names []string) error {
+	override, err := r.writeOverride(names)
+	if err != nil {
+		return err
+	}
+	command, args := s.rollbackComposeCommand(ctx, r, override)
+	args = append(args, "stop", "--timeout", "30", "--")
+	args = append(args, names...)
+	cmd := exec.CommandContext(ctx, command, args...)
+	cmd.Dir = stackPaths(s.cfg.RootDir, r.manifest.Stack).RootPath
+	if err := cmd.Run(); err != nil {
+		return errors.New("could not stop the recovery group; data was not restored")
+	}
+	return nil
 }
 
 func (s *ServiceReader) restoreRollbackGroup(ctx context.Context, r MaintenanceRollback, names []string) error {

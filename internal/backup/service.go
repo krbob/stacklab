@@ -49,6 +49,7 @@ type state struct {
 type Service struct {
 	toolVersion           toolVersionCache
 	mu                    sync.Mutex
+	updateRecoveryMu      sync.Mutex
 	cfg                   config.Config
 	jobs                  *jobs.Service
 	capture               Capturer
@@ -918,6 +919,13 @@ func (s *Service) ExecuteRun(ctx context.Context, job store.Job, runID string) {
 			operationErr = err
 			run.CaptureState = "failed"
 			return
+		}
+		if retained, ok := ctx.Value(updateRecoveryCaptureKey{}).(*retainedUpdateRecovery); ok {
+			if err = s.retainUpdateRecoveryCapture(ctx, retained, stage, manifest); err != nil {
+				operationErr = err
+				run.CaptureState = "failed"
+				return
+			}
 		}
 		run.Manifest = &manifest
 		run.CapturedAt = &manifest.CapturedAt

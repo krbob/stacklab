@@ -72,6 +72,40 @@ Prepared recovery protocol 2 binds capture scope as well as mode and target;
 old, unused preparations must be prepared again. Interrupted writes still require
 inspection and their retained evidence must not be removed during upgrade.
 
+## Automatic recovery after an update
+
+Configure **Settings → Updates** for the default and **Maintenance → Update
+protection** for a reviewed bulk change. In each stack's Backups panel, select
+which complete data directories may be rolled back and acknowledge loss of
+writes after the pre-update capture. Image-only recovery remains appropriate
+when the previous application version can use the current data safely.
+
+Data recovery requires a stop-consistent plan, complete directory sources
+without exclusions, verified backup destinations, matching healthy original
+images and control of every writer. Keep separate recovery plans when ordinary
+backups exclude caches or plugin assets; replacing a directory from an incomplete
+archive could delete omitted files. A global data setting does not choose or
+approve these directories for you.
+
+Local data archives and `recovery.json` remain under
+`<STACKLAB_DATA_DIR>/backup/update-recovery/<update_id>/`. Original image archives
+remain under `<STACKLAB_DATA_DIR>/maintenance-rollback/<job_id>/<stack_id>/`.
+Budget disk space for staging, retained data, helper preparations and images;
+preparation failure blocks deployment. Recovery after deployment does not need
+network access. A successful update or verified rollback releases its temporary
+materials. The update job remains failed after a successful rollback so the
+unsuccessful candidate stays visible.
+
+After an interrupted or failed recovery, inspect the job's recovery ID, both
+retained manifests and the root helper journal. These materials have no automatic
+TTL and are excluded from private Stacklab state backups. Do not remove them or
+restart affected writers before establishing whether data replacement completed.
+Stacklab does not automatically resume a recovery after its own process or host
+restarts. Use the existing reviewed in-place recovery workflow and original-image
+manifest for manual recovery; confirm application readiness before manually
+cleaning the retained material. Never apply a recovery archive to a different
+path or silently broaden its approved scope.
+
 ## Configure Copies
 
 Open **Backups → Destinations**, follow connection, credentials and verification,
@@ -159,8 +193,8 @@ settings with the private SQLite state.
 If an update fails, open its job details and choose **Review pre-update backup**
 to inspect the snapshot. Retrieve the desired files into an isolated directory
 and review the target and overwrite mode before applying them to a stack. An
-image rollback can run independently and leaves recovery of application data to
-the operator. See [maintenance workflows](../api/maintenance-workflows.md#per-stack-image-rollback-and-backup).
+image-only rollback leaves application data unchanged. The optional images-and-data
+mode automatically restores only the approved complete sources. See [maintenance workflows](../api/maintenance-workflows.md#update-protection-images-and-approved-data).
 
 ## Failures And Retrying
 

@@ -203,7 +203,7 @@ Operators can require a verified backup before a maintenance deployment, choose
 its sources and destinations through a dedicated stack plan, and open the exact
 snapshot from job history. Automatic image rollback has a separate per-stack
 setting. Both settings are included in private Stacklab recovery backups.
-See [maintenance workflows](../api/maintenance-workflows.md#per-stack-image-rollback-and-backup).
+See [maintenance workflows](../api/maintenance-workflows.md#update-protection-images-and-approved-data).
 
 Follow-up work includes database-specific profiles, scheduled isolated restore
 tests and migration of existing Backrest plans. Existing restic repositories may be evaluated for adoption, but their

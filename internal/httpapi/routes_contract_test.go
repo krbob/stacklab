@@ -99,6 +99,10 @@ func domainRouteContract() []domainRoute {
 		{http.MethodPost, "/api/maintenance/update-stacks", "POST /api/maintenance/update-stacks"},
 		{http.MethodGet, "/api/stacks/demo/update-protection", "GET /api/stacks/{stackId}/update-protection"},
 		{http.MethodPut, "/api/stacks/demo/update-protection", "PUT /api/stacks/{stackId}/update-protection"},
+		{http.MethodGet, "/api/settings/update-protection", "GET /api/settings/update-protection"},
+		{http.MethodPut, "/api/settings/update-protection", "PUT /api/settings/update-protection"},
+		{http.MethodPost, "/api/settings/update-protection/bulk-preview", "POST /api/settings/update-protection/bulk-preview"},
+		{http.MethodPost, "/api/settings/update-protection/bulk-apply", "POST /api/settings/update-protection/bulk-apply"},
 		{http.MethodGet, "/api/maintenance/images", "GET /api/maintenance/images"},
 		{http.MethodGet, "/api/templates", "GET /api/templates"},
 		{http.MethodGet, "/api/maintenance/image-updates", "GET /api/maintenance/image-updates"},
@@ -160,8 +164,8 @@ func TestHandlerRegistersDomainRouteContract(t *testing.T) {
 	handler.registerRoutes()
 	routes := domainRouteContract()
 
-	if len(routes) != 131 {
-		t.Fatalf("route contract contains %d operations, want 131", len(routes))
+	if len(routes) != 135 {
+		t.Fatalf("route contract contains %d operations, want 135", len(routes))
 	}
 	for _, route := range routes {
 		route := route
@@ -302,8 +306,8 @@ func TestDomainRoutesPreserveAuthenticationPolicy(t *testing.T) {
 			t.Errorf("protected route %s returned %d, want %d", route.pattern, response.Code, http.StatusUnauthorized)
 		}
 	}
-	if protectedCount != 123 {
-		t.Fatalf("protected route count = %d, want 123", protectedCount)
+	if protectedCount != 127 {
+		t.Fatalf("protected route count = %d, want 127", protectedCount)
 	}
 }
 

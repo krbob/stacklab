@@ -12,11 +12,14 @@ import (
 
 func (s *Service) enrichOutcome(ctx context.Context, job store.Job, p *WebhookPayload) error {
 	if job.Action == "update_stacks" && job.State != "succeeded" && job.Workflow != nil {
-		restored, failed, blocked := 0, 0, 0
+		restored, dataRestored, failed, blocked := 0, 0, 0, 0
 		for _, step := range job.Workflow.Steps {
-			if step.Action == "rollback_images" {
+			if step.Action == "rollback_images" || step.Action == "rollback_images_and_data" {
 				if step.State == "succeeded" {
 					restored++
+					if step.DataRestored {
+						dataRestored++
+					}
 				}
 				if step.State == "failed" || step.State == "timed_out" {
 					failed++
@@ -31,6 +34,9 @@ func (s *Service) enrichOutcome(ctx context.Context, job store.Job, p *WebhookPa
 			p.Severity = "critical"
 		} else if restored > 0 {
 			p.Summary = fmt.Sprintf("Image update failed; previous images were restored and verified for %d stack(s).", restored)
+			if dataRestored > 0 {
+				p.Summary = fmt.Sprintf("Image update failed; previous images were restored and verified for %d stack(s), including approved pre-update data for %d stack(s).", restored, dataRestored)
+			}
 			p.Severity = "error"
 		} else if blocked > 0 {
 			p.Summary = "Image update could not proceed for protected stacks because the required backup failed."

@@ -33,6 +33,8 @@ const mockApplyStacklabUpdate = vi.fn();
 const mockOpenJob = vi.fn();
 const mockRequireReauthentication = vi.fn();
 
+vi.mock('./settings/update-protection-defaults', () => ({ UpdateProtectionDefaultsSection: () => <h2>Default stack recovery</h2> }));
+
 vi.mock("@/hooks/use-auth", () => ({
   useAuth: vi.fn(),
 }));

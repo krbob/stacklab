@@ -39,17 +39,20 @@ it('pins exactly the reviewed plan and requires saving again when its scope chan
   render(<MemoryRouter initialEntries={['/stacks/demo/backups']}><Routes><Route path="/stacks/:stackId/backups" element={<StackBackupsPage />} /></Routes></MemoryRouter>)
   const form = (await screen.findByText('Maintenance update protection')).closest('section')!
   const controls = within(form)
-  expect(await controls.findByRole('checkbox')).toBeChecked()
+  expect(await controls.findByRole('combobox', { name: 'Recovery after a failed update' })).toHaveValue('image')
   expect(await controls.findByText(/The plan has changed/)).toBeVisible()
   expect(controls.getByText(/Home NAS/)).toHaveTextContent('/mnt/backup/demo · Filesystem 7001')
   fireEvent.click(controls.getByRole('button', { name: 'Save update protection' }))
   await waitFor(() => expect(saveUpdateProtection).toHaveBeenCalledWith('demo', {
+    mode: 'image', service_modes: {}, data_loss_consent: false, restore_source_ids: [],
     auto_rollback: true, revision: 'first', backup_plan_id: 'plan', backup_source_ids: ['db'], backup_plan_fingerprint: 'new',
   }))
   expect(await controls.findByText('Saved')).toBeVisible()
-  fireEvent.change(controls.getByRole('combobox'), { target: { value: '' } })
+  fireEvent.change(controls.getByRole('combobox', { name: 'Required backup before deployment' }), { target: { value: '' } })
   fireEvent.click(controls.getByRole('button', { name: 'Save update protection' }))
-  await waitFor(() => expect(saveUpdateProtection).toHaveBeenLastCalledWith('demo', { auto_rollback: true, revision: 'next' }))
+  await waitFor(() => expect(saveUpdateProtection).toHaveBeenLastCalledWith('demo', {
+    auto_rollback: true, revision: 'next', mode: 'image', service_modes: {}, data_loss_consent: false, restore_source_ids: [],
+  }))
 })
 
 it('requires reloading the current policy after a stale save is rejected', async () => {
@@ -58,16 +61,18 @@ it('requires reloading the current policy after a stale save is rejected', async
     .mockResolvedValueOnce({ auto_rollback: true, revision: 'updated' })
   vi.mocked(saveUpdateProtection).mockRejectedValueOnce(new ApiClientError(409, 'conflict', 'Update protection changed. Reload and review.'))
   render(<MemoryRouter initialEntries={['/stacks/demo/backups']}><Routes><Route path="/stacks/:stackId/backups" element={<StackBackupsPage />} /></Routes></MemoryRouter>)
-  const checkbox = await screen.findByRole('checkbox')
-  fireEvent.click(checkbox)
+  const recovery = await screen.findByRole('combobox', { name: 'Recovery after a failed update' })
+  fireEvent.change(recovery, { target: { value: 'image' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save update protection' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Reload and review')
   expect(screen.getByRole('button', { name: 'Save update protection' })).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: 'Reload current settings' }))
   await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
-  expect(screen.getByRole('checkbox')).toBeChecked()
+  expect(screen.getByRole('combobox', { name: 'Recovery after a failed update' })).toHaveValue('image')
   expect(screen.getByRole('button', { name: 'Save update protection' })).toBeDisabled()
-  fireEvent.click(screen.getByRole('checkbox'))
+  fireEvent.change(screen.getByRole('combobox', { name: 'Recovery after a failed update' }), { target: { value: 'off' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save update protection' }))
-  await waitFor(() => expect(saveUpdateProtection).toHaveBeenLastCalledWith('demo', { auto_rollback: false, revision: 'updated' }))
+  await waitFor(() => expect(saveUpdateProtection).toHaveBeenLastCalledWith('demo', {
+    auto_rollback: false, revision: 'updated', mode: 'off', service_modes: {}, data_loss_consent: false, restore_source_ids: [],
+  }))
 })

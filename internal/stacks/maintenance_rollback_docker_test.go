@@ -20,6 +20,14 @@ import (
 // STACKLAB_DOCKER_ROLLBACK_TEST=1 go test -run TestDockerMaintenanceImageRollback ./internal/stacks
 // The opt-in test uses only local scratch images and a unique Compose project.
 func TestDockerMaintenanceImageRollback(t *testing.T) {
+	testDockerMaintenanceRollback(t, false)
+}
+
+func TestDockerMaintenanceImagesAndDataRollback(t *testing.T) {
+	testDockerMaintenanceRollback(t, true)
+}
+
+func testDockerMaintenanceRollback(t *testing.T, restoreData bool) {
 	if os.Getenv("STACKLAB_DOCKER_ROLLBACK_TEST") != "1" {
 		t.Skip("set STACKLAB_DOCKER_ROLLBACK_TEST=1 to use a local Docker daemon")
 	}
@@ -80,7 +88,7 @@ import ("os";"time")
 func main(){
 	if len(os.Args)==1 { for {time.Sleep(time.Hour)} }
 	switch os.Args[1] {
-	case "check": b,err:=os.ReadFile("/version");if err!=nil || string(b)!="old"{os.Exit(1)}
+	case "check": b,err:=os.ReadFile("/version");if err!=nil || string(b)!="old"{os.Exit(1)}; marker,_:=os.ReadFile("/state/marker");if string(marker)=="incompatible-schema"{os.Exit(1)}
 	case "mark": if os.WriteFile("/state/marker",[]byte(os.Args[2]),0600)!=nil{os.Exit(1)}
 	case "marker": b,err:=os.ReadFile("/state/marker");if err!=nil{os.Exit(1)};os.Stdout.Write(b)
 	default: os.Exit(2)
@@ -90,12 +98,16 @@ func main(){
 	if err := os.WriteFile(source, []byte(program), 0600); err != nil {
 		t.Fatal(err)
 	}
-	build := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-o", filepath.Join(root, "probe"), source)
-	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch, "GOWORK=off")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build probe: %v %s", err, out)
+	probePath := os.Getenv("STACKLAB_DOCKER_ROLLBACK_PROBE")
+	if probePath == "" {
+		probePath = filepath.Join(root, "probe")
+		build := exec.CommandContext(t.Context(), "go", "build", "-trimpath", "-o", probePath, source)
+		build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+arch, "GOWORK=off")
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("build probe: %v %s", err, out)
+		}
 	}
-	probe, err := os.ReadFile(filepath.Join(root, "probe"))
+	probe, err := os.ReadFile(probePath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,6 +220,9 @@ volumes:
 	if got := docker("inspect", "--format", "{{.Image}}", runCompose("ps", "-q", "app")); got != newID {
 		t.Fatalf("update deployed %s, expected %s", got, newID)
 	}
+	if restoreData {
+		docker("exec", runCompose("ps", "-q", "app"), "/probe", "mark", "incompatible-schema")
+	}
 	failed, err := waitForMaintenanceHealth(t.Context(), baseline, 6*time.Second, 200*time.Millisecond, observeMaintenanceHealth)
 	if err == nil || !slices.Contains(failed.FailedServices, "app") {
 		t.Fatalf("new image did not fail verification: %+v, %v", failed, err)
@@ -217,7 +232,24 @@ volumes:
 	if got := docker("image", "ls", "--no-trunc", "--quiet", pin); got != "" {
 		t.Fatalf("pin still exists before recovery: %s", got)
 	}
-	out, err := reader.RollbackMaintenanceImages(t.Context(), r, failed, false)
+	var out MaintenanceImageRecovery
+	restored := false
+	if restoreData {
+		out, err = reader.RollbackMaintenanceImagesAndData(t.Context(), r, failed, false, []string{"app"}, func(context.Context) error {
+			candidate := runCompose("ps", "-aq", "app")
+			if state := docker("inspect", "--format", "{{.State.Running}}", candidate); state != "false" {
+				t.Fatalf("data restored while candidate running: %s", state)
+			}
+			docker("run", "--rm", "--pull", "never", "--network", "none", "--mount", "type=volume,source="+stackID+"_data,target=/state", oldID, "mark", stackID)
+			restored = true
+			return nil
+		})
+	} else {
+		out, err = reader.RollbackMaintenanceImages(t.Context(), r, failed, false)
+	}
+	if restoreData && (!restored || !out.DataRestored) {
+		t.Fatalf("missing actual data recovery: %+v", out)
+	}
 	if err != nil {
 		t.Fatalf("recover: %+v %v", out, err)
 	}

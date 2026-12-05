@@ -1,4 +1,6 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render as renderComponent, screen, waitFor, within } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MaintenancePage } from './maintenance-page'
 import type { StackListResponse } from '@/lib/api-types'
@@ -10,6 +12,9 @@ const mockUseJobStream = vi.fn()
 const mockPruneRefetch = vi.fn()
 const mockAuditRefetch = vi.fn()
 const mockStacksRefetch = vi.fn()
+
+const render = (ui: ReactElement) => renderComponent(ui, { wrapper: MemoryRouter })
+vi.mock('./backups/update-protection-overview', () => ({ UpdateProtectionOverview: () => <div>Recovery settings overview</div> }))
 
 let stacksStateOverride: {
   data: StackListResponse | null
@@ -345,7 +350,7 @@ describe('MaintenancePage', () => {
 
     expect(screen.getByRole('tablist', { name: 'Maintenance views' })).toBeInTheDocument()
     const updateTab = screen.getByRole('tab', { name: 'Update' })
-    const imagesTab = screen.getByRole('tab', { name: 'Images' })
+    const protectionTab = screen.getByRole('tab', { name: 'Update protection' })
     expect(updateTab).toHaveAttribute('aria-selected', 'true')
     expect(updateTab).toHaveAttribute('tabindex', '0')
     expect(screen.getByRole('tabpanel', { name: 'Update' })).toBeVisible()
@@ -353,9 +358,17 @@ describe('MaintenancePage', () => {
     updateTab.focus()
     fireEvent.keyDown(updateTab, { key: 'ArrowRight' })
 
-    expect(imagesTab).toHaveFocus()
-    expect(imagesTab).toHaveAttribute('aria-selected', 'true')
+    expect(protectionTab).toHaveFocus()
+    expect(protectionTab).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: 'Update protection' })).toBeVisible()
+    fireEvent.keyDown(protectionTab, { key: 'ArrowRight' })
     expect(screen.getByRole('tabpanel', { name: 'Images' })).toBeVisible()
+  })
+
+  it('opens the recovery overview from the settings link', () => {
+    renderComponent(<MemoryRouter initialEntries={['/maintenance?view=protection']}><MaintenancePage /></MemoryRouter>)
+    expect(screen.getByRole('tab', { name: 'Update protection' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tabpanel', { name: 'Update protection' })).toHaveTextContent('Recovery settings overview')
   })
 
   it('mounts inventory tabs only after their first activation', () => {
@@ -504,8 +517,9 @@ describe('MaintenancePage', () => {
     expect(review).toHaveTextContent('All 2 stacks')
     expect(review).toHaveTextContent('Stacks that are already active will be deployed again and services may restart.')
     expect(review).toHaveTextContent('Stopped and never-started stacks may pull or build images, but are not started.')
-    expect(review).toHaveTextContent('no automatic runtime snapshot is created')
-    expect(review).toHaveTextContent('image rollback is not automatic')
+    expect(review).toHaveTextContent('verified pre-update backup is required only where configured')
+    expect(review).toHaveTextContent('Image recovery keeps current data')
+    expect(review).toHaveTextContent('approved data recovery replaces selected sources and loses writes')
     expect(mockUpdateStacksMaintenance).not.toHaveBeenCalled()
   })
 

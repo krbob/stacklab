@@ -42,7 +42,22 @@ export const getBackupSources = (stackId?: string, signal?: AbortSignal) =>
   request<components['schemas']['BackupSourcesResponse']>(`${base}/sources${stackId ? `?stack_id=${encode(stackId)}` : ''}`, { signal })
 export const getStackBackups = (stackId: string, signal?: AbortSignal) =>
   request<components['schemas']['BackupCoverageResponse']>(`/api/stacks/${encode(stackId)}/backups`, { signal })
-export type UpdateProtectionPolicy = components['schemas']['UpdateProtectionPolicy'] & { revision: string }
+export type UpdateProtectionPolicySummary = components['schemas']['UpdateProtectionPolicy']
+export type UpdateProtectionPolicy = UpdateProtectionPolicySummary & { revision: string }
+export type UpdateProtectionMode = components['schemas']['UpdateProtectionMode']
+export type UpdateProtectionDefaults = components['schemas']['UpdateProtectionDefaults']
+export type UpdateProtectionPreviewRequest = components['schemas']['UpdateProtectionBulkPreviewRequest']
+export type UpdateProtectionPreview = components['schemas']['UpdateProtectionBulkPreviewResponse']
+export type UpdateProtectionApplyRequest = components['schemas']['UpdateProtectionBulkApplyRequest']
+export type UpdateProtectionApplyResult = components['schemas']['UpdateProtectionBulkApplyResponse']
+export const getUpdateProtectionDefaults = (signal?: AbortSignal) =>
+  request<UpdateProtectionDefaults>('/api/settings/update-protection', { signal })
+export const saveUpdateProtectionDefaults = (input: UpdateProtectionDefaults) =>
+  request<UpdateProtectionDefaults>('/api/settings/update-protection', { method: 'PUT', body: JSON.stringify(input) })
+export const previewUpdateProtection = (input: UpdateProtectionPreviewRequest, signal?: AbortSignal) =>
+  request<UpdateProtectionPreview>('/api/settings/update-protection/bulk-preview', { ...post(input), signal })
+export const applyUpdateProtection = (input: UpdateProtectionApplyRequest) =>
+  request<UpdateProtectionApplyResult>('/api/settings/update-protection/bulk-apply', post(input))
 export const getUpdateProtection = (stackId: string, signal?: AbortSignal) =>
   request<UpdateProtectionPolicy>(`/api/stacks/${encode(stackId)}/update-protection`, { signal })
 export const saveUpdateProtection = (stackId: string, policy: UpdateProtectionPolicy) =>

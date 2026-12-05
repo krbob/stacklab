@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { getGlobalAudit, getStacks, updateStacksMaintenance } from '@/lib/api-client'
 import { useApi } from '@/hooks/use-api'
 import { useJobStream } from '@/hooks/use-job-stream'
@@ -13,12 +14,14 @@ import { PageHeader } from '@/components/page-header'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import type { AuditEntry, MaintenanceUpdateStacksRequest, StackListItem } from '@/lib/api-types'
 import { cn } from '@/lib/cn'
+import { UpdateProtectionOverview } from './backups/update-protection-overview'
 
-type MaintenanceTab = 'update' | 'images' | 'networks' | 'volumes' | 'cleanup'
+type MaintenanceTab = 'update' | 'protection' | 'images' | 'networks' | 'volumes' | 'cleanup'
 type TargetMode = 'all' | 'selected'
 
 const maintenanceTabs: ReadonlyArray<readonly [MaintenanceTab, string]> = [
   ['update', 'Update'],
+  ['protection', 'Update protection'],
   ['images', 'Images'],
   ['networks', 'Networks'],
   ['volumes', 'Volumes'],
@@ -33,6 +36,7 @@ const stepStatusColors: Record<string, string> = {
 }
 
 export function MaintenancePage() {
+  const [searchParams, setSearchParams] = useSearchParams()
   const {
     data: stacksData,
     error: stacksError,
@@ -47,8 +51,8 @@ export function MaintenancePage() {
   } = useApi(() => getGlobalAudit({ limit: 25 }), [])
   const { openJob } = useJobDrawer()
 
-  const [activeTab, setActiveTab] = useState<MaintenanceTab>('update')
-  const [mountedTabs, setMountedTabs] = useState<Set<MaintenanceTab>>(() => new Set(['update']))
+  const [activeTab, setActiveTab] = useState<MaintenanceTab>(() => searchParams.get('view') === 'protection' ? 'protection' : 'update')
+  const [mountedTabs, setMountedTabs] = useState<Set<MaintenanceTab>>(() => new Set<MaintenanceTab>(['update', ...(searchParams.get('view') === 'protection' ? ['protection' as const] : [])]))
 
   const [targetMode, setTargetMode] = useState<TargetMode>('all')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
@@ -80,13 +84,14 @@ export function MaintenancePage() {
 
   const activateTab = useCallback((tab: MaintenanceTab) => {
     setActiveTab(tab)
+    setSearchParams(current => { const next = new URLSearchParams(current); if (tab === 'protection') next.set('view', tab); else next.delete('view'); return next }, { replace: true })
     setMountedTabs((current) => {
       if (current.has(tab)) return current
       const next = new Set(current)
       next.add(tab)
       return next
     })
-  }, [])
+  }, [setSearchParams])
 
   const toggleStack = useCallback((id: string) => {
     setSelectedIds((prev) => {
@@ -203,6 +208,12 @@ export function MaintenancePage() {
           </div>
         }
       />
+
+      {mountedTabs.has('protection') && (
+        <div id="maintenance-panel-protection" role="tabpanel" aria-labelledby="maintenance-tab-protection" hidden={activeTab !== 'protection'}>
+          <UpdateProtectionOverview stacks={stacks} />
+        </div>
+      )}
 
       {mountedTabs.has('images') && (
         <div id="maintenance-panel-images" role="tabpanel" aria-labelledby="maintenance-tab-images" hidden={activeTab !== 'images'}>
@@ -342,10 +353,10 @@ export function MaintenancePage() {
             impact: updateImpact,
             snapshot: pruneAfter && pruneVolumes
               ? 'Stack definitions remain unchanged, but no automatic volume snapshot is created.'
-              : 'Stack definitions remain unchanged; no automatic runtime snapshot is created.',
+              : 'Stack definitions remain unchanged. A verified pre-update backup is required only where configured in update protection.',
             recovery: pruneAfter && pruneVolumes
               ? 'Restore deleted volume data from an external backup, then redeploy the affected stacks.'
-              : 'Redeploy prior image references and configuration; image rollback is not automatic.',
+              : 'Each stack uses its saved update protection settings. Image recovery keeps current data; approved data recovery replaces selected sources and loses writes after the backup. Review Update protection before starting.',
           }}
           confirmLabel="Start update"
           confirmingLabel="Starting..."

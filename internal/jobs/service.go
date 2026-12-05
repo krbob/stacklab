@@ -153,7 +153,7 @@ type updateBackupParent struct {
 }
 
 // StartBackupForUpdate admits a native capture performed synchronously by an
-// update that already holds its target stack. Parent stack leases stay in place
+// update that already holds its target stack or the global host lease. Parent leases stay in place
 // for the entire update, including while the backup transfers to a repository.
 func (s *Service) StartBackupForUpdate(ctx context.Context, parentID, stackID string, repositories ...Resource) (store.Job, error) {
 	parent, err := s.store.JobByID(ctx, parentID)
@@ -766,12 +766,13 @@ func (s *Service) lockMany(jobID string, resources []Resource, draining bool, pa
 		}
 	}
 
-	if parent != nil && s.lockedByResource[parent.stack] != parent.id {
+	parentOwnsGlobal := parent != nil && s.lockedByResource[GlobalResource()] == parent.id
+	if parent != nil && s.lockedByResource[parent.stack] != parent.id && !parentOwnsGlobal {
 		return fmt.Errorf("%w: update does not own the requested stack", ErrInvalidResource)
 	}
 	for _, requested := range resources {
 		for conflicting, currentJobID := range s.lockedByResource {
-			if parent != nil && currentJobID == parent.id && requested == GlobalResource() && conflicting.Kind() == ResourceKindStack {
+			if parent != nil && currentJobID == parent.id && requested == GlobalResource() && (conflicting.Kind() == ResourceKindStack || conflicting == GlobalResource()) {
 				continue
 			}
 			if currentJobID != "" && currentJobID != jobID && ResourcesConflict(requested, conflicting) {
@@ -785,10 +786,17 @@ func (s *Service) lockMany(jobID string, resources []Resource, draining bool, pa
 		}
 	}
 
+	owned := make([]Resource, 0, len(resources))
 	for _, resource := range resources {
+		if parentOwnsGlobal && resource == GlobalResource() {
+			// The child borrows host exclusion without taking ownership. Upload
+			// phase changes and finishing the child must never unlock the parent.
+			continue
+		}
 		s.lockedByResource[resource] = jobID
+		owned = append(owned, resource)
 	}
-	s.resourcesByJob[jobID] = append([]Resource(nil), resources...)
+	s.resourcesByJob[jobID] = owned
 	if draining {
 		s.drainingJobID = jobID
 		s.drainingResource = resources[0]

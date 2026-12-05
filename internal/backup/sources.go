@@ -56,6 +56,8 @@ type Manifest struct {
 }
 
 type ManifestSource struct {
+	// Set only from the verified retained recovery record, never repository JSON.
+	recoverySHA256         string
 	Source                 Source   `json:"source"`
 	SavedPath              string   `json:"saved_path"`
 	OriginalPath           string   `json:"original_path"`

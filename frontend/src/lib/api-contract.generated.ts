@@ -371,6 +371,16 @@ export interface paths {
   "/settings/password": {
     post: operations["updatePassword"];
   };
+  "/settings/update-protection": {
+    get: operations["getUpdateProtectionDefaults"];
+    put: operations["setUpdateProtectionDefaults"];
+  };
+  "/settings/update-protection/bulk-apply": {
+    post: operations["applyUpdateProtectionPolicies"];
+  };
+  "/settings/update-protection/bulk-preview": {
+    post: operations["previewUpdateProtectionPolicies"];
+  };
   "/stacklab/update/apply": {
     post: operations["applyStacklabUpdate"];
   };
@@ -1919,9 +1929,18 @@ export interface components {
             backup_run_id?: string;
             backup_snapshot_id?: string;
             backup_source_ids?: string[];
+            data_loss_consent?: boolean;
+            /** @description Selected data replacement completed during recovery. */
+            data_restored?: boolean;
+            protection_blocked_reason?: string;
+            restore_source_ids?: string[];
+            rollback_data_service_names?: string[];
+            rollback_require_all?: boolean;
+            rollback_service_names?: string[];
             state: components["schemas"]["WorkflowStepState"];
             target_service_names?: string[];
             target_stack_id?: string;
+            update_recovery_id?: string;
           }[];
       };
     };
@@ -2887,8 +2906,52 @@ export interface components {
       reauthentication_required: boolean;
       updated: boolean;
     };
+    UpdateProtectionBulkApplyRequest: {
+      items: [{
+          policy: components["schemas"]["UpdateProtectionPolicy"];
+          stack_id: string;
+        }, ...{
+          policy: components["schemas"]["UpdateProtectionPolicy"];
+          stack_id: string;
+        }[]];
+    };
+    UpdateProtectionBulkApplyResponse: {
+      items: ({
+          error?: string;
+          policy?: components["schemas"]["UpdateProtectionPolicy"];
+          stack_id: string;
+          /** @enum {string} */
+          status: "applied" | "conflict" | "invalid";
+        })[];
+    };
+    /** @description Omit mode to inspect current settings. A proposed mode preserves reviewed plans, source selections and service overrides. */
+    UpdateProtectionBulkPreviewRequest: {
+      data_loss_consent?: boolean;
+      mode?: components["schemas"]["UpdateProtectionMode"];
+      target: {
+        /** @enum {string} */
+        mode: "all" | "selected";
+        stack_ids?: [string, ...string[]];
+      };
+    };
+    UpdateProtectionBulkPreviewResponse: {
+      items: {
+          error?: string;
+          policy: components["schemas"]["UpdateProtectionPolicy"];
+          stack_id: string;
+          warnings: string[];
+        }[];
+    };
+    UpdateProtectionDefaults: {
+      mode: components["schemas"]["UpdateProtectionEffectiveMode"];
+      revision: string;
+    };
+    /** @enum {string} */
+    UpdateProtectionEffectiveMode: "off" | "image" | "image_and_data";
+    /** @enum {string} */
+    UpdateProtectionMode: "inherit" | "off" | "image" | "image_and_data";
     UpdateProtectionPolicy: {
-      /** @description Attempt image recovery after a failed maintenance deployment. */
+      /** @description Compatibility field. Explicit mode takes precedence; records without mode retain their previous image/off behavior. */
       auto_rollback: boolean;
       /** @description The update_backup_fingerprint of the plan reviewed by the operator. */
       backup_plan_fingerprint?: string;
@@ -2896,8 +2959,40 @@ export interface components {
       backup_plan_id?: string;
       /** @description Complete set of approved source IDs from the selected plan. */
       backup_source_ids?: string[];
-      /** @description Opaque revision returned on each read or successful write. Supply the last observed revision on PUT to reject concurrent edits with HTTP 409. */
+      /** @description Current prerequisites that prevent protected recovery; recomputed on read and before deployment. */
+      blocked_reasons?: string[];
+      /** @description Explicit permission to overwrite selected data after a failed update, losing writes made since its pre-update capture. */
+      data_loss_consent?: boolean;
+      defaults_mode?: components["schemas"]["UpdateProtectionEffectiveMode"];
+      /** @description Last observed global defaults revision. Supply it when saving to reject a change based on stale inherited behavior. */
+      defaults_revision?: string;
+      effective_mode?: components["schemas"]["UpdateProtectionEffectiveMode"];
+      effective_services?: ({
+          blocked_reasons: string[];
+          mode: components["schemas"]["UpdateProtectionEffectiveMode"];
+          name: string;
+          /**
+           * @description Observed container readiness. Unknown or missing does not prove that no HTTP readiness probe exists.
+           * @enum {string}
+           */
+          readiness: "healthy" | "unhealthy" | "missing" | "inactive" | "unknown";
+        })[];
+      mode?: components["schemas"]["UpdateProtectionMode"];
+      /** @description Services configured for coupled data recovery. Other protected writers of the selected sources also join actual recovery, including writers using image mode. Recomputed by the server, not a separate editable group. */
+      recovery_group?: {
+        backup_plan_id?: string;
+        backup_source_ids?: string[];
+        restore_source_ids?: string[];
+        services?: string[];
+      };
+      /** @description Explicit nonempty subset of approved backup sources to replace during automatic recovery. Excluded paths and stack definitions are not eligible. */
+      restore_source_ids?: string[];
+      /** @description Opaque revision returned on each successful read or write. Advanced policy PUT and bulk apply require both this revision and defaults_revision to reject concurrent edits with HTTP 409. Legacy auto_rollback-only requests may omit revisions. Error rows in a bulk preview may have no revision. */
       revision?: string;
+      /** @description Per-service override. Inherit uses the stack's effective mode. */
+      service_modes?: {
+        [key: string]: components["schemas"]["UpdateProtectionMode"];
+      };
     };
     VolumeMount: {
       source: string;
@@ -5592,6 +5687,76 @@ export interface operations {
       };
       401: components["responses"]["ErrorUnauthorized"];
       422: components["responses"]["ErrorValidationFailed"];
+    };
+  };
+  getUpdateProtectionDefaults: {
+    responses: {
+      /** @description Default recovery mode for stacks and services that inherit it. */
+      200: {
+        content: {
+          "application/json": components["schemas"]["UpdateProtectionDefaults"];
+        };
+      };
+      401: components["responses"]["ErrorUnauthorized"];
+      500: components["responses"]["ErrorInternal"];
+    };
+  };
+  setUpdateProtectionDefaults: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UpdateProtectionDefaults"];
+      };
+    };
+    responses: {
+      /** @description Saved defaults. Data recovery still requires each stack's reviewed plan, selected sources and consent. */
+      200: {
+        content: {
+          "application/json": components["schemas"]["UpdateProtectionDefaults"];
+        };
+      };
+      400: components["responses"]["ErrorValidationFailed"];
+      401: components["responses"]["ErrorUnauthorized"];
+      403: components["responses"]["ErrorInvalidState"];
+      409: components["responses"]["ErrorConflict"];
+      500: components["responses"]["ErrorInternal"];
+    };
+  };
+  applyUpdateProtectionPolicies: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UpdateProtectionBulkApplyRequest"];
+      };
+    };
+    responses: {
+      /** @description Each reviewed stack reports applied, conflict or invalid independently. */
+      200: {
+        content: {
+          "application/json": components["schemas"]["UpdateProtectionBulkApplyResponse"];
+        };
+      };
+      400: components["responses"]["ErrorValidationFailed"];
+      401: components["responses"]["ErrorUnauthorized"];
+      403: components["responses"]["ErrorInvalidState"];
+      500: components["responses"]["ErrorInternal"];
+    };
+  };
+  previewUpdateProtectionPolicies: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UpdateProtectionBulkPreviewRequest"];
+      };
+    };
+    responses: {
+      /** @description Current or proposed policies and prerequisites; no changes are saved. */
+      200: {
+        content: {
+          "application/json": components["schemas"]["UpdateProtectionBulkPreviewResponse"];
+        };
+      };
+      400: components["responses"]["ErrorValidationFailed"];
+      401: components["responses"]["ErrorUnauthorized"];
+      403: components["responses"]["ErrorInvalidState"];
+      500: components["responses"]["ErrorInternal"];
     };
   };
   applyStacklabUpdate: {

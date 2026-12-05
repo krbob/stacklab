@@ -45,6 +45,20 @@ describe('StepCards', () => {
     expect(screen.getByRole('link', { name: 'Review pre-update backup' })).toHaveAttribute('href', '/backups?view=recovery&destination=local&snapshot=snap')
   })
 
+  it('identifies image and selected data recovery in both live events and saved workflows', () => {
+    const recovery = makeEvent({ event: 'job_step_started', state: 'running', timestamp: '2026-04-09T10:00:00Z',
+      step: { index: 4, total: 4, action: 'rollback_images_and_data', target_stack_id: 'demo' },
+    })
+    const view = render(<StepCards events={[recovery]} />)
+    expect(screen.getByText('Restore previous images and selected data')).toBeVisible()
+    view.rerender(<StepCards events={[]} job={{ state: 'failed', workflow: { steps: [{
+      action: 'rollback_images_and_data', state: 'succeeded', target_stack_id: 'demo',
+      rollback_service_names: ['web', 'db'], rollback_data_service_names: ['db'], restore_source_ids: ['db-data'],
+      data_loss_consent: true, update_recovery_id: 'recovery1',
+    }] } }} />)
+    expect(screen.getByText('Restore previous images and selected data')).toBeVisible()
+  })
+
   it('groups step logs into the matching step card', () => {
     const events: JobEvent[] = [
       makeEvent({
