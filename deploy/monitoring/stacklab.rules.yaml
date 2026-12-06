@@ -150,6 +150,7 @@ groups:
       - alert: StacklabPCIeCorrectableErrors
         expr: increase(stacklab_pcie_errors_total{job="node-exporter",severity="correctable"}[15m]) > 10
         for: 5m
+        keep_firing_for: 30m
         labels: {severity: warning, stacklab_monitoring: "true"}
         annotations:
           summary: 'Recurring corrected PCIe errors: {{ $labels.host }} {{ $labels.device }}'

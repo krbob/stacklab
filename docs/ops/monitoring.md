@@ -231,6 +231,13 @@ OOM metrics do not establish a healthy value. Exporter availability is not a
 Docker healthcheck: these rules cannot detect every stopped or unhealthy
 application without an inventory of expected services and application probes.
 
+Corrected PCIe errors trigger a warning after more than 10 errors in a rolling
+15-minute window, sustained for 5 minutes. This alert uses `keep_firing_for: 30m`
+so brief drops below the threshold remain part of the same incident. Recovery is
+reported only after 30 continuous minutes below the threshold, reducing repeated
+firing/recovery notifications. Uncorrected PCIe errors retain their immediate
+critical alert.
+
 The dashboard shows the active infrastructure alert count and firing history for
 the selected host, independent of the Compose project filter. An empty count
 means the expected-target records are unavailable; it is not displayed as zero.
