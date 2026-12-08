@@ -48,6 +48,7 @@ after the package is assembled.
 | `/usr/lib/stacklab/bin/stacklab-*-helper` | Package-owned Docker admin, workspace repair, and self-update helpers |
 | `/usr/lib/stacklab/frontend/dist` | Package-owned frontend served by the backend |
 | `/usr/lib/stacklab/metadata` | Package-owned release metadata |
+| `/usr/lib/stacklab/maintenance` | Opt-in host upgrade guard and systemd/APT examples |
 | `/lib/systemd/system/stacklab.service` | Package-owned service unit |
 | `/etc/stacklab/stacklab.env` | Root-owned mode `0600` conffile preserved across upgrades |
 | `/usr/share/doc/stacklab` | Project notice, generated third-party licenses, and opt-in sudoers examples |
@@ -129,6 +130,12 @@ conffile rules govern `/etc/stacklab/stacklab.env`.
 
 Package scripts do not configure a reverse proxy, reset authentication, or
 rewrite operator Compose definitions.
+
+For unattended host upgrades, enable [host maintenance coordination](host-maintenance.md)
+to wait for active jobs and block new jobs through package installation and any
+required reboot. The wrapper and example overrides are shipped with the package;
+they are not enabled automatically. Stacklab's in-app self-update already uses
+its own job drain and must not be wrapped in a global dpkg lock hook.
 
 ## Automated Validation
 

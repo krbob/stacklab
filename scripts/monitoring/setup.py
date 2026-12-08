@@ -118,7 +118,8 @@ def configuration(raw):
                     host_gateway="auto", docker_root="auto", grafana_listen="127.0.0.1:3000",
                     prometheus_listen="127.0.0.1:9090", node_exporter_port=9100, cadvisor_port=8081,
                     hardware_monitoring=False)
-    optional = {"compose_file", "prometheus_config", "dashboard_dir", "filesystem_warning_thresholds"}
+    optional = {"compose_file", "prometheus_config", "dashboard_dir", "filesystem_warning_thresholds",
+                "pcie_correctable_ignored_errors"}
     unknown = set(raw) - defaults.keys() - optional
     if unknown:
         raise ValueError("Unknown setup options: " + ", ".join(sorted(unknown)))
@@ -133,6 +134,19 @@ def configuration(raw):
             raise ValueError("Filesystem warning mountpoints must be absolute paths")
         if type(threshold) not in (int, float) or not 0.05 < threshold < 1:
             raise ValueError("Filesystem warning ratios must be greater than 0.05 and less than 1")
+    ignored_errors = cfg.setdefault("pcie_correctable_ignored_errors", {})
+    if not isinstance(ignored_errors, dict):
+        raise ValueError("pcie_correctable_ignored_errors must map PCI addresses to error name lists")
+    for device, errors in ignored_errors.items():
+        if not isinstance(device, str) or not re.fullmatch(r"[0-9a-f]{4}:[0-9a-f]{2}:[01][0-9a-f]\.[0-7]", device):
+            raise ValueError("Ignored PCIe errors require a complete lowercase PCI address, such as 0000:01:00.0")
+        if not isinstance(errors, list) or not errors or any(
+                not isinstance(error, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", error)
+                for error in errors):
+            raise ValueError("Ignored PCIe errors must be a nonempty list of exact, case-sensitive error names")
+        if len(set(errors)) != len(errors):
+            raise ValueError("Ignored PCIe error names must not repeat")
+    cfg["pcie_correctable_ignored_errors"] = {device: sorted(errors) for device, errors in sorted(ignored_errors.items())}
     if cfg["schema_version"] != 1 or cfg["mode"] not in ("standalone", "existing"):
         raise ValueError("Supported schema_version is 1; mode is standalone or existing")
     for key in ("stack", "service_user", "network", "systemd_unit"):
@@ -185,6 +199,50 @@ def merge_mount(service, mount, *, replace=False):
                 mounts[index] = mount
             return
     mounts.append(mount)
+
+
+def pcie_correctable_expression(original, host, ignored_errors):
+    matching = "on (host, instance, device)"
+    presence, branches = [], []
+    for device, errors in sorted(ignored_errors.items()):
+        scope = 'job="node-exporter",host=' + json.dumps(host) + ',device=' + json.dumps(device)
+        metric = "stacklab_pcie_correctable_errors_total"
+        # A reviewed exception applies only while every ignored type is present
+        # for this exact host/instance/device. Missing type metrics retain the
+        # original aggregate alert instead of silently disabling protection.
+        present = [metric + "{" + scope + ",error=" + json.dumps(error) + "}" for error in errors]
+        presence.append("(" + (" and " + matching + " ").join(present) + ")")
+        excluded = ",".join("error!=" + json.dumps(error) for error in errors)
+        branches.append("sum without (error) (increase(" + metric + "{" + scope + "," + excluded + "}[15m])) > 0")
+    fallback = "(" + original.strip() + ") unless " + matching + " (" + (" or " + matching + " ").join(presence) + ")"
+    # Keep target labels and pick at most one branch per device. In particular,
+    # fallback and per-type results must not duplicate an alert after its
+    # severity label overwrites the aggregate counter's severity=correctable.
+    return ("\n or " + matching + "\n").join("(" + branch + ")" for branch in [fallback, *branches])
+
+
+def rules_for_host(assets, cfg):
+    """Render managed rules only; no host writes, Compose operations or reload."""
+    rules = load_yaml(assets / "stacklab.rules.yaml")
+    for group in rules["groups"]:
+        for rule in group["rules"]:
+            if rule.get("record") == "stacklab_monitoring_expected_target":
+                rule["labels"]["host"] = cfg["host_label"]
+            if rule.get("alert") == "StacklabHostFilesystemSpaceLow" and cfg["filesystem_warning_thresholds"]:
+                original = rule["expr"].strip()
+                selector = 'node_filesystem_avail_bytes{'
+                overrides = cfg["filesystem_warning_thresholds"]
+                excluded = ','.join('mountpoint!=' + json.dumps(path) for path in sorted(overrides))
+                branches = [original.replace(selector, selector + excluded + ',')]
+                for path, threshold in sorted(overrides.items()):
+                    branch = original.replace(selector, selector + 'mountpoint=' + json.dumps(path) + ',')
+                    branches.append(branch.replace('< 0.15', '< ' + str(threshold)))
+                rule["expr"] = '\n or\n'.join('(' + branch + ')' for branch in branches)
+                rule["annotations"]["description"] = "Available space has remained below this filesystem's configured warning threshold for 30 minutes. Review disk growth and retention."
+            if rule.get("alert") == "StacklabPCIeCorrectableErrors" and cfg["pcie_correctable_ignored_errors"]:
+                rule["expr"] = pcie_correctable_expression(rule["expr"], cfg["host_label"], cfg["pcie_correctable_ignored_errors"])
+                rule["annotations"]["description"] = "Corrected PCIe errors exceeded this device's warning policy for 5 minutes. Reviewed host/device exceptions ignore configured error types only while their counters are available; any new other corrected error on those devices triggers this warning. Other devices retain the threshold of more than 10 errors in 15 minutes."
+    return rules
 
 
 def build_plan(cfg, assets, *, adopt=False):
@@ -275,22 +333,7 @@ def build_plan(cfg, assets, *, adopt=False):
     if any(job.get("job_name") in JOBS for job in old_jobs) and not (managed or adopt):
         raise ValueError("Monitoring scrape jobs already exist; review them and use --adopt-existing once")
     prom["scrape_configs"] = [job for job in old_jobs if job.get("job_name") not in JOBS] + jobs
-    rules = load_yaml(assets / "stacklab.rules.yaml")
-    for group in rules["groups"]:
-        for rule in group["rules"]:
-            if rule.get("record") == "stacklab_monitoring_expected_target":
-                rule["labels"]["host"] = cfg["host_label"]
-            if rule.get("alert") == "StacklabHostFilesystemSpaceLow" and cfg["filesystem_warning_thresholds"]:
-                original = rule["expr"].strip()
-                selector = 'node_filesystem_avail_bytes{'
-                overrides = cfg["filesystem_warning_thresholds"]
-                excluded = ','.join('mountpoint!=' + json.dumps(path) for path in sorted(overrides))
-                branches = [original.replace(selector, selector + excluded + ',')]
-                for path, threshold in sorted(overrides.items()):
-                    branch = original.replace(selector, selector + 'mountpoint=' + json.dumps(path) + ',')
-                    branches.append(branch.replace('< 0.15', '< ' + str(threshold)))
-                rule["expr"] = '\n or\n'.join('(' + branch + ')' for branch in branches)
-                rule["annotations"]["description"] = "Available space has remained below this filesystem's configured warning threshold for 30 minutes. Review disk growth and retention."
+    rules = rules_for_host(assets, cfg)
     rule_file = cfg["prometheus_config"].parent / "stacklab.rules.yaml"
     if rule_file.exists() and rule_file.read_bytes() != encoded(rules) and not (managed or adopt):
         raise ValueError("Infrastructure rule file already exists; review it and use --adopt-existing once")

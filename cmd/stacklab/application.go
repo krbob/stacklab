@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -89,6 +90,9 @@ func newApplication(parent context.Context, cfg config.Config, logger *slog.Logg
 	authService := auth.NewService(cfg, appStore)
 	auditService := audit.NewService(appStore)
 	jobService := jobs.NewService(appStore)
+	if err := jobService.SetHostMaintenanceLock(filepath.Join(cfg.DataDir, "host-maintenance.lock")); err != nil {
+		return nil, fmt.Errorf("configure host maintenance lock: %w", err)
+	}
 	notificationService := notifications.NewService(appStore, logger)
 	pushService, err := push.NewService(appStore, push.Config{StateDir: cfg.DataDir, Subject: cfg.WebPushSubject, PublicBaseURL: cfg.PublicBaseURL})
 	if err != nil {

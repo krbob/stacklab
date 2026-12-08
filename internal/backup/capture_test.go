@@ -162,6 +162,7 @@ func TestStateCaptureExcludesTransientDataAndEnforcesBudget(t *testing.T) {
 	root := t.TempDir()
 	state := t.TempDir()
 	stage := filepath.Join(state, "backup", "staging", "run")
+	const temporaryRebootMarker = "host-maintenance.lock.reboot.tmp-0123456789abcdef01234567"
 	for name, content := range map[string]string{
 		"stacklab.db": "live-db", "stacklab.db-wal": "wal", "settings": "settings",
 		"backup/credentials/destination.json": "secret", "backup/cache/x": "cache",
@@ -169,6 +170,14 @@ func TestStateCaptureExcludesTransientDataAndEnforcesBudget(t *testing.T) {
 		"maintenance-rollback/run/stack/old.tar":       "old image",
 		"backup/update-recovery/update_job/source.tar": "retained recovery data",
 		"nested/maintenance-rollback/legitimate":       "keep",
+		"host-maintenance.lock":                        "runtime lock",
+		"host-maintenance.lock.reboot":                 "current boot",
+		temporaryRebootMarker:                          "unfinished marker",
+		"nested/host-maintenance.lock":                 "nested application data",
+		"nested/host-maintenance.lock.reboot":          "nested application marker",
+		"nested/" + temporaryRebootMarker:              "nested application temporary data",
+		"host-maintenance.lock.notes":                  "operator notes",
+		"host-maintenance.lock.reboot.tmp-not-a-token": "unrelated file",
 	} {
 		path := filepath.Join(state, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -198,6 +207,18 @@ func TestStateCaptureExcludesTransientDataAndEnforcesBudget(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(path, "private-state", "nested", "maintenance-rollback", "legitimate")); err != nil {
 		t.Fatal(err)
 	}
+	for name, want := range map[string]string{
+		"settings":                                     "settings",
+		"nested/host-maintenance.lock":                 "nested application data",
+		"nested/host-maintenance.lock.reboot":          "nested application marker",
+		"nested/" + temporaryRebootMarker:              "nested application temporary data",
+		"host-maintenance.lock.notes":                  "operator notes",
+		"host-maintenance.lock.reboot.tmp-not-a-token": "unrelated file",
+	} {
+		if got, err := os.ReadFile(filepath.Join(path, "private-state", name)); err != nil || string(got) != want {
+			t.Fatalf("retained state %s = %q, err = %v", name, got, err)
+		}
+	}
 	marker := "notification-restore-required"
 	if info, err := os.Stat(filepath.Join(path, "private-state", marker)); err != nil || info.Mode().Perm() != 0600 {
 		t.Fatalf("captured notification recovery marker is missing or not private: %v", err)
@@ -205,9 +226,14 @@ func TestStateCaptureExcludesTransientDataAndEnforcesBudget(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(state, marker)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("state capture modified live notification authorization: %v", err)
 	}
-	for _, name := range []string{"stacklab.db", "stacklab.db-wal", "backup/staging", "backup/restores", "backup/cache", "backup/update-recovery", "maintenance-rollback"} {
+	for _, name := range []string{"stacklab.db", "stacklab.db-wal", "backup/staging", "backup/restores", "backup/cache", "backup/update-recovery", "maintenance-rollback", "host-maintenance.lock", "host-maintenance.lock.reboot", temporaryRebootMarker} {
 		if _, err := os.Stat(filepath.Join(path, "private-state", name)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("transient %s retained: %v", name, err)
+		}
+	}
+	for _, name := range []string{"host-maintenance.lock", "host-maintenance.lock.reboot", temporaryRebootMarker} {
+		if _, err := os.Stat(filepath.Join(state, name)); err != nil {
+			t.Fatalf("capture modified live maintenance state %s: %v", name, err)
 		}
 	}
 	if _, _, _, err = capture.prepareState(context.Background(), stage, 4); err == nil {

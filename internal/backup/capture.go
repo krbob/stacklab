@@ -544,6 +544,24 @@ func copyStateFile(ctx context.Context, source, target string, remaining *int64)
 	return errors.Join(copyErr, output.Close())
 }
 
+func isHostMaintenanceRuntimeFile(rel string) bool {
+	if rel == "host-maintenance.lock" || rel == "host-maintenance.lock.reboot" {
+		return true
+	}
+	// Match only the root-level temporary marker names written by the host
+	// maintenance wrapper. A killed writer can leave a root-owned 0600 file.
+	suffix, ok := strings.CutPrefix(rel, "host-maintenance.lock.reboot.tmp-")
+	if !ok || len(suffix) != 24 {
+		return false
+	}
+	for _, char := range suffix {
+		if !(char >= '0' && char <= '9' || char >= 'a' && char <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func (c *NativeCapture) prepareState(ctx context.Context, stagingDir string, budget int64) (string, func(), int64, error) {
 	if c.sqliteBackup == nil {
 		return "", nil, 0, errors.New("SQLite online backup is unavailable")
@@ -590,6 +608,9 @@ func (c *NativeCapture) prepareState(ctx context.Context, stagingDir string, bud
 		}
 		rel, _ := filepath.Rel(stateRoot, current)
 		if rel == "." {
+			return nil
+		}
+		if isHostMaintenanceRuntimeFile(rel) {
 			return nil
 		}
 		if rel == "maintenance-rollback" || rel == filepath.Join("backup", "update-recovery") || rel == filepath.Join("backup", "staging") || rel == filepath.Join("backup", "cache") || rel == filepath.Join("backup", "journals") || rel == filepath.Join("backup", "restores") || pathContains(path, current) {

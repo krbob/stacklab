@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"stacklab/internal/jobs"
 	"stacklab/internal/store"
 )
 
@@ -102,9 +103,32 @@ func run(args []string) error {
 	if err := validateRequestedVersion(requestedVersion); err != nil {
 		return err
 	}
-	if err := validateRunPolicy(dbPath, packageName, healthURL, serviceUnit, runtimeKey); err != nil {
+	policy, err := loadSelfUpdatePolicy()
+	if err != nil {
 		return err
 	}
+	if err := policy.validate(dbPath, packageName, healthURL, serviceUnit, runtimeKey); err != nil {
+		return err
+	}
+	return withHostMaintenanceLease(policy, func() error {
+		return runSelfUpdate(policy, jobID, requestedVersion, skipAPTUpdate)
+	})
+}
+
+func withHostMaintenanceLease(policy selfUpdatePolicy, run func() error) error {
+	// This helper survives the parent Stacklab restart. Its independent shared
+	// lease must span APT, recovery verification and persisted finalization.
+	lease, err := jobs.AcquireHostMaintenanceLease(filepath.Join(policy.DataDir, "host-maintenance.lock"))
+	if err != nil {
+		return fmt.Errorf("acquire self-update host maintenance lease: %w", err)
+	}
+	defer lease.Close()
+	return run()
+}
+
+func runSelfUpdate(policy selfUpdatePolicy, jobID, requestedVersion string, skipAPTUpdate bool) error {
+	dbPath, packageName, healthURL := policy.DBPath, policy.PackageName, policy.HealthURL
+	serviceUnit, runtimeKey := policy.ServiceUnit, policy.RuntimeKey
 
 	appStore, err := store.Open(dbPath)
 	if err != nil {
@@ -191,6 +215,7 @@ func run(args []string) error {
 }
 
 type selfUpdatePolicy struct {
+	DataDir     string
 	DBPath      string
 	PackageName string
 	HealthURL   string
@@ -203,7 +228,10 @@ func validateRunPolicy(dbPath, packageName, healthURL, serviceUnit, runtimeKey s
 	if err != nil {
 		return err
 	}
+	return policy.validate(dbPath, packageName, healthURL, serviceUnit, runtimeKey)
+}
 
+func (policy selfUpdatePolicy) validate(dbPath, packageName, healthURL, serviceUnit, runtimeKey string) error {
 	cleanDBPath, err := cleanAbsolutePath(dbPath)
 	if err != nil {
 		return fmt.Errorf("db-path is invalid: %w", err)
@@ -232,7 +260,10 @@ func loadSelfUpdatePolicy() (selfUpdatePolicy, error) {
 		return selfUpdatePolicy{}, err
 	}
 
-	dataDir := valueOrDefault(values["STACKLAB_DATA_DIR"], defaultDataDir)
+	dataDir, err := cleanAbsolutePath(valueOrDefault(values["STACKLAB_DATA_DIR"], defaultDataDir))
+	if err != nil {
+		return selfUpdatePolicy{}, fmt.Errorf("configured data directory is invalid: %w", err)
+	}
 	dbPath := valueOrDefault(values["STACKLAB_DATABASE_PATH"], filepath.Join(dataDir, defaultDatabaseName))
 	cleanDBPath, err := cleanAbsolutePath(dbPath)
 	if err != nil {
@@ -255,6 +286,7 @@ func loadSelfUpdatePolicy() (selfUpdatePolicy, error) {
 	}
 
 	return selfUpdatePolicy{
+		DataDir:     dataDir,
 		DBPath:      cleanDBPath,
 		PackageName: packageName,
 		HealthURL:   healthURL,
