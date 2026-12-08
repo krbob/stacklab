@@ -238,6 +238,17 @@ reported only after 30 continuous minutes below the threshold, reducing repeated
 firing/recovery notifications. Uncorrected PCIe errors retain their immediate
 critical alert.
 
+For a reviewed device-specific exception, setup accepts
+`"pcie_correctable_ignored_errors": {"0000:01:00.0": ["RxErr"]}`. It applies
+only to the configured `host_label` and exact PCI address. Those corrected error
+types remain in metrics and Grafana but do not trigger this warning; any new
+other corrected type on that device does, with the same 5-minute hold and
+30-minute recovery delay. Other hosts/devices keep the default threshold. If an
+ignored type's metric is missing, the aggregate warning remains enabled.
+Uncorrected PCIe and NVMe/SMART alerts are unchanged. Error names are exact and
+case-sensitive. `rules_for_host(assets, configuration(raw))` in `setup.py` renders
+only the rules for a separately validated reload, without applying the full setup.
+
 The dashboard shows the active infrastructure alert count and firing history for
 the selected host, independent of the Compose project filter. An empty count
 means the expected-target records are unavailable; it is not displayed as zero.
@@ -360,8 +371,47 @@ docker compose up -d --pull never prometheus node-exporter cadvisor
 ```
 
 The first deployment recreates Prometheus to attach the secret mount; its named
-data volume is preserved. Later scrape configuration edits can use
-`docker compose kill -s SIGHUP prometheus` after `promtool check config` passes.
+data volume is preserved. For later configuration or rule edits, first ensure the
+running container sees the intended files. Replacing a single-file bind mount's
+host file atomically (for example, by renaming a new file over it) leaves the
+container attached to the old inode. In that case, validate the replacement files
+with `promtool` using a fresh mount, then recreate only Prometheus with
+`docker compose up -d --no-deps --force-recreate --pull never prometheus`, preserving
+its data volume. A reload cannot refresh that mount, and validation inside the
+old container would only check the old file.
+
+When the changed files are already visible inside the running container, validate
+them and check that PID 1 is `prometheus`:
+
+```bash
+docker compose exec -T prometheus promtool check config /etc/prometheus/prometheus.yml
+docker compose exec -T prometheus cat /proc/1/comm
+docker compose exec -T prometheus sh -c 'wget -qO- http://127.0.0.1:9090/metrics | grep -E "^prometheus_config_last_reload_(successful|success_timestamp_seconds) "'
+```
+
+Record the last successful reload timestamp. Continue only if validation passes
+and PID 1 is Prometheus; adapt the local URL above if its listener differs. Send
+the signal from inside the container:
+
+```bash
+docker compose exec -T prometheus sh -c 'kill -HUP 1'
+docker compose exec -T prometheus wget -qO- http://127.0.0.1:9090/-/ready
+docker compose exec -T prometheus sh -c 'wget -qO- http://127.0.0.1:9090/metrics | grep -E "^prometheus_config_last_reload_(successful|success_timestamp_seconds) "'
+```
+
+Reload is asynchronous: repeat the read-only checks until readiness succeeds,
+`prometheus_config_last_reload_successful` is `1`, and
+`prometheus_config_last_reload_success_timestamp_seconds` advances. Also verify
+the expected targets and rule groups in Prometheus. Signal delivery alone does
+not confirm that the new configuration loaded; if the timestamp does not advance
+or the success metric is `0`, inspect the reload error before proceeding.
+
+Do not use `docker kill` or `docker compose kill` for this reload. Docker Engine
+26.1.5 marks the container as manually stopped even when a handled `SIGHUP` leaves
+it running; with `unless-stopped`, it can then remain stopped after a host or
+daemon restart. Sending HUP through `exec` avoids that Docker API side effect.
+See the [Prometheus reload documentation](https://prometheus.io/docs/prometheus/latest/management_api/#reload)
+and [Docker signal handling](https://github.com/moby/moby/blob/v26.1.5/daemon/kill.go#L83-L90).
 
 ## Provision And Verify The Dashboard
 

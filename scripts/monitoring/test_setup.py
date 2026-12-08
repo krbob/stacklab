@@ -114,6 +114,64 @@ class SetupTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 self.config(hardware_monitoring=value)
 
+    def test_pcie_exception_changes_only_scoped_correctable_rule_and_preserves_existing_setup(self):
+        self.existing()
+        cfg = self.config(mode="existing", metrics_url="http://172.30.0.1:8080/metrics", host_label="homelab",
+                          filesystem_warning_thresholds={"/mnt/storage": 0.1})
+        original = setup.build_plan(cfg, ASSETS, adopt=True)
+        self.persist(original)
+        cfg = self.config(mode="existing", metrics_url="http://172.30.0.1:8080/metrics", host_label="homelab",
+                          filesystem_warning_thresholds={"/mnt/storage": 0.1},
+                          pcie_correctable_ignored_errors={"0000:01:00.0": ["RxErr"]})
+        updated = setup.build_plan(cfg, ASSETS)
+        rule_path = cfg["prometheus_config"].parent / "stacklab.rules.yaml"
+        self.assertEqual({path for path in original if original[path] != updated[path]}, {rule_path})
+        old_rules = yaml.safe_load(original[rule_path])
+        new_rules = yaml.safe_load(updated[rule_path])
+        for old_group, new_group in zip(old_rules["groups"], new_rules["groups"]):
+            for old_rule, new_rule in zip(old_group["rules"], new_group["rules"]):
+                if old_rule.get("alert") == "StacklabPCIeCorrectableErrors":
+                    self.assertEqual(new_rule["for"], "5m")
+                    self.assertEqual(new_rule["keep_firing_for"], "30m")
+                    self.assertEqual(new_rule["labels"], old_rule["labels"])
+                    self.assertIn('host="homelab",device="0000:01:00.0",error="RxErr"', new_rule["expr"])
+                    self.assertIn('host="homelab",device="0000:01:00.0",error!="RxErr"', new_rule["expr"])
+                    self.assertIn("unless on (host, instance, device)", new_rule["expr"])
+                else:
+                    self.assertEqual(old_rule, new_rule)
+        self.persist(updated)
+        self.assertEqual(updated, setup.build_plan(cfg, ASSETS))
+
+    def test_rules_only_helper_is_read_only_and_default_rules_are_unchanged(self):
+        cfg = self.config()
+        with patch.object(setup, "run", side_effect=AssertionError("rule rendering must not run commands")):
+            rendered = setup.rules_for_host(ASSETS, cfg)
+        self.assertEqual(rendered, setup.load_yaml(ASSETS / "stacklab.rules.yaml"))
+        self.assertFalse(cfg["workspace"].exists())
+        cfg = self.config(host_label="homelab", pcie_correctable_ignored_errors={"0000:01:00.0": ["RxErr"]})
+        rules = setup.rules_for_host(ASSETS, cfg)
+        targets = [rule for group in rules["groups"] for rule in group["rules"]
+                   if rule.get("record") == "stacklab_monitoring_expected_target"]
+        self.assertTrue(targets)
+        self.assertTrue(all(rule["labels"]["host"] == "homelab" for rule in targets))
+        self.assertFalse(cfg["workspace"].exists())
+
+    def test_pcie_exception_configuration_requires_exact_safe_identities(self):
+        for value in [None, [], {"01:00.0": ["RxErr"]}, {"0000:01:20.0": ["RxErr"]},
+                      {"0000:01:00.8": ["RxErr"]}, {"0000:01:00.0\"}": ["RxErr"]},
+                      {"0000:01:00.0": []}, {"0000:01:00.0": "RxErr"},
+                      {"0000:01:00.0": ["RxErr", "RxErr"]}, {"0000:01:00.0": [None]},
+                      {"0000:01:00.0": ["Rx.*"]}, {"0000:01:00.0": ["RxErr\"}"]}]:
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.config(pcie_correctable_ignored_errors=value)
+        cfg = self.config(host_label='host"quoted',
+                          pcie_correctable_ignored_errors={"0000:01:00.0": ["RxErr", "BadDLLP"]})
+        rule = next(rule for group in setup.rules_for_host(ASSETS, cfg)["groups"] for rule in group["rules"]
+                    if rule.get("alert") == "StacklabPCIeCorrectableErrors")
+        self.assertIn('host=' + json.dumps('host"quoted'), rule["expr"])
+        self.assertIn("and on (host, instance, device)", rule["expr"])
+        self.assertIn('error!="BadDLLP",error!="RxErr"', rule["expr"])
+
     def test_repeat_and_git_only_migration_preserve_config_without_secret_state(self):
         first = setup.build_plan(self.cfg, ASSETS)
         self.persist(first)

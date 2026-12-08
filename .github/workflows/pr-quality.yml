@@ -115,7 +115,13 @@ jobs:
         run: sudo env PYTHONDONTWRITEBYTECODE=1 /usr/bin/python3 -m unittest discover -s scripts/monitoring -p 'test_*.py' -v
 
       - name: Test Prometheus alert thresholds and recovery
-        run: docker run --rm -v "$PWD:/workspace:ro" -w /workspace --entrypoint /bin/promtool prom/prometheus:v3.14.0 test rules scripts/monitoring/rules.test.yaml
+        run: |
+          docker run --rm -v "$PWD:/workspace:ro" -w /workspace --entrypoint /bin/promtool prom/prometheus:v3.14.0 test rules scripts/monitoring/rules.test.yaml
+          python3 scripts/monitoring/generate-rule-tests.py "$RUNNER_TEMP/stacklab-rule-tests"
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev -v "$RUNNER_TEMP/stacklab-rule-tests:/tests:ro" -w /tests --entrypoint /bin/promtool prom/prometheus:v3.14.0 test rules rules.test.yaml
+
+      - name: Test host maintenance exclusion and reboot handoff
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/maintenance -p 'test_*.py' -v
 
   ci-required:
     name: ci-required

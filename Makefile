@@ -16,6 +16,8 @@ check: check-toolchain backend-test backend-hygiene frontend-dependencies fronte
 check-monitoring:
 	@echo "==> Monitoring setup and migration"
 	@PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/monitoring -p 'test_*.py' -v
+	@echo "==> Host maintenance coordination"
+	@PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/maintenance -p 'test_*.py' -v
 
 check-toolchain:
 	@echo "==> Toolchain"

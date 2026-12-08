@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -21,18 +22,20 @@ var ErrTransitionConflict = errors.New("job state transition conflict")
 const selfUpdateReconcileGracePeriod = 2 * time.Hour
 
 type Service struct {
-	store            *store.Store
-	mu               sync.Mutex
-	lockedByResource map[Resource]string
-	resourcesByJob   map[string][]Resource
-	drainingJobID    string
-	drainingResource Resource
-	cancelByJob      map[string]context.CancelFunc
-	subsByJob        map[string]map[chan store.JobEvent]struct{}
-	activitySubs     map[chan struct{}]struct{}
-	onTerminal       func(store.Job)
-	metricsObserver  MetricsObserver
-	eventLocks       [64]sync.Mutex
+	store                 *store.Store
+	mu                    sync.Mutex
+	lockedByResource      map[Resource]string
+	resourcesByJob        map[string][]Resource
+	hostMaintenancePath   string
+	hostMaintenanceLeases map[string]*os.File
+	drainingJobID         string
+	drainingResource      Resource
+	cancelByJob           map[string]context.CancelFunc
+	subsByJob             map[string]map[chan store.JobEvent]struct{}
+	activitySubs          map[chan struct{}]struct{}
+	onTerminal            func(store.Job)
+	metricsObserver       MetricsObserver
+	eventLocks            [64]sync.Mutex
 }
 
 // MetricsObserver receives successful lifecycle transitions only. The
@@ -45,12 +48,13 @@ type MetricsObserver interface {
 
 func NewService(jobStore *store.Store) *Service {
 	return &Service{
-		store:            jobStore,
-		lockedByResource: map[Resource]string{},
-		resourcesByJob:   map[string][]Resource{},
-		cancelByJob:      map[string]context.CancelFunc{},
-		subsByJob:        map[string]map[chan store.JobEvent]struct{}{},
-		activitySubs:     map[chan struct{}]struct{}{},
+		store:                 jobStore,
+		lockedByResource:      map[Resource]string{},
+		resourcesByJob:        map[string][]Resource{},
+		hostMaintenanceLeases: map[string]*os.File{},
+		cancelByJob:           map[string]context.CancelFunc{},
+		subsByJob:             map[string]map[chan store.JobEvent]struct{}{},
+		activitySubs:          map[chan struct{}]struct{}{},
 	}
 }
 
@@ -785,6 +789,16 @@ func (s *Service) lockMany(jobID string, resources []Resource, draining bool, pa
 			}
 		}
 	}
+	lease, err := acquireHostMaintenanceLease(s.hostMaintenancePath)
+	if err != nil {
+		if errors.Is(err, errHostMaintenanceActive) {
+			return &ResourceConflictError{Reason: ConflictReasonHostMaintenance, Requested: resources[0]}
+		}
+		return fmt.Errorf("host maintenance admission unavailable: %w", err)
+	}
+	if lease != nil {
+		s.hostMaintenanceLeases[jobID] = lease
+	}
 
 	owned := make([]Resource, 0, len(resources))
 	for _, resource := range resources {
@@ -860,6 +874,14 @@ func (s *Service) firstLockedResourceLocked() (Resource, string, bool) {
 func (s *Service) unlockAll(jobID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer func() {
+		if lease := s.hostMaintenanceLeases[jobID]; lease != nil {
+			// Close only after releasing this job's in-process resources. Never
+			// unlink the path: the host updater must keep using the same inode.
+			_ = lease.Close()
+			delete(s.hostMaintenanceLeases, jobID)
+		}
+	}()
 	if s.drainingJobID == jobID {
 		s.drainingJobID = ""
 		s.drainingResource = Resource{}

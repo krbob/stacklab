@@ -157,9 +157,10 @@ func ResourcesConflict(left, right Resource) bool {
 type ConflictReason string
 
 const (
-	ConflictReasonResourceHeld ConflictReason = "resource_held"
-	ConflictReasonDrainActive  ConflictReason = "drain_active"
-	ConflictReasonDrainBlocked ConflictReason = "drain_blocked"
+	ConflictReasonResourceHeld    ConflictReason = "resource_held"
+	ConflictReasonDrainActive     ConflictReason = "drain_active"
+	ConflictReasonDrainBlocked    ConflictReason = "drain_blocked"
+	ConflictReasonHostMaintenance ConflictReason = "host_maintenance"
 )
 
 type ResourceConflictError struct {
@@ -172,6 +173,9 @@ type ResourceConflictError struct {
 func (e *ResourceConflictError) Error() string {
 	if e == nil {
 		return ErrResourceConflict.Error()
+	}
+	if e.Reason == ConflictReasonHostMaintenance {
+		return fmt.Sprintf("%s (%s): host maintenance is active or awaiting reboot; retry after maintenance completes", ErrResourceConflict, e.Reason)
 	}
 	return fmt.Sprintf(
 		"%s (%s): requested %s conflicts with %s held by job %s",

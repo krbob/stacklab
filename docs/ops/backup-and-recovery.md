@@ -744,6 +744,11 @@ manifest before placing anything over application data.
    the saved `layout.json` as a reference. Review `stacklab.env` and destination
    credentials before enabling schedules on a new machine. Never replace a live
    SQLite database or its WAL. Ensure service ownership and private permissions.
+   Do not restore `host-maintenance.lock`, `host-maintenance.lock.reboot`, or the
+   wrapper's temporary reboot markers into the root of `STACKLAB_DATA_DIR`.
+   These runtime files are excluded from new state captures; preserve an existing
+   lock inode, and let Stacklab create it on a new host. See
+   [host maintenance coordination](host-maintenance.md).
    Preserve `notification-restore-required` from the captured private state.
    For older snapshots or a manual database-only restore, create an empty file
    with that name in `STACKLAB_DATA_DIR` before starting Stacklab (owned by its
