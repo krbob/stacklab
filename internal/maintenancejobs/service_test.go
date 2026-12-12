@@ -23,6 +23,7 @@ type fakeMaintenanceStackReader struct {
 	details             map[string]stacks.StackDetailResponse
 	stepCalls           []maintenanceStepCall
 	baselineCalls       int
+	configurationCalls  []maintenanceStepCall
 	baselineErr         error
 	invalidateCalls     int
 	invalidatedImage    []invalidatedImageCall
@@ -145,6 +146,11 @@ func (f *fakeMaintenanceStackReader) runStep(stackID, action string, serviceName
 func (f *fakeMaintenanceStackReader) RecordDeployBaseline(ctx context.Context, stackID, jobID string, deployedAt time.Time) error {
 	f.baselineCalls++
 	return f.baselineErr
+}
+
+func (f *fakeMaintenanceStackReader) RecordDeploymentConfiguration(_ context.Context, stackID string, names []string) error {
+	f.configurationCalls = append(f.configurationCalls, maintenanceStepCall{StackID: stackID, ServiceNames: append([]string(nil), names...), Action: f.stepCalls[len(f.stepCalls)-1].Action})
+	return nil
 }
 
 func (f *fakeMaintenanceStackReader) InvalidateImageUpdateStatus(ctx context.Context, stackID string, serviceNames []string) error {
@@ -400,6 +406,9 @@ func TestRunUpdateRecordsDeployBaselineOnlyForFullStackUp(t *testing.T) {
 	if fullReader.baselineCalls != 1 {
 		t.Fatalf("full baselineCalls = %d, want 1", fullReader.baselineCalls)
 	}
+	if want := []maintenanceStepCall{{StackID: "demo", Action: "verify_after"}}; !reflect.DeepEqual(fullReader.configurationCalls, want) {
+		t.Fatalf("full configuration refresh = %+v, want %+v", fullReader.configurationCalls, want)
+	}
 	if fullReader.invalidateCalls != 0 {
 		t.Fatalf("full image invalidations = %#v, want none for up-only update", fullReader.invalidatedImage)
 	}
@@ -422,6 +431,9 @@ func TestRunUpdateRecordsDeployBaselineOnlyForFullStackUp(t *testing.T) {
 	}
 	if partialReader.baselineCalls != 0 {
 		t.Fatalf("partial baselineCalls = %d, want 0", partialReader.baselineCalls)
+	}
+	if want := []maintenanceStepCall{{StackID: "demo", ServiceNames: []string{"app"}, Action: "verify_after"}}; !reflect.DeepEqual(partialReader.configurationCalls, want) {
+		t.Fatalf("partial configuration refresh = %+v, want %+v", partialReader.configurationCalls, want)
 	}
 	if partialReader.invalidateCalls != 0 {
 		t.Fatalf("partial image invalidations = %#v, want none for up-only update", partialReader.invalidatedImage)
@@ -1097,5 +1109,25 @@ func fakeMaintenanceReader() *fakeMaintenanceStackReader {
 				},
 			},
 		},
+	}
+}
+
+func TestServiceScopedUpdateDoesNotRefreshConfigurationAfterFailure(t *testing.T) {
+	for _, action := range []string{"up", "verify_after"} {
+		t.Run(action, func(t *testing.T) {
+			reader := fakeMaintenanceReader()
+			reader.stepResults["demo/"+action] = []maintenanceStepResult{{Err: errors.New("deployment not verified")}}
+			service := newMaintenanceTestService(t, reader)
+			job, err := service.RunUpdate(t.Context(), UpdateRequest{Target: UpdateTarget{Mode: "selected", StackIDs: []string{"demo"}, ExcludedServices: map[string][]string{"demo": {"db"}}}}, "test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if job.State != "failed" {
+				t.Fatalf("state = %s, want failed", job.State)
+			}
+			if len(reader.configurationCalls) != 0 || reader.baselineCalls != 0 {
+				t.Fatal("failed update recorded deployment evidence")
+			}
+		})
 	}
 }

@@ -370,5 +370,65 @@ volumes:
 		t.Fatal(err)
 	}
 	assertDrift(".env", "TEST_MODE=edited\n", "TEST_MODE=baseline\n")
+	if !restoreData && !migration {
+		// Updating one service must refresh only its receipt. A subsequent
+		// full deployment must rebind the unchanged peer to the new source
+		// without forcing the peer's container to be recreated.
+		withPeer := strings.Replace(yaml, "image: "+tag, "image: "+oldID, 1)
+		withPeer = strings.Replace(withPeer, "\nvolumes:\n", fmt.Sprintf(`
+  peer:
+    image: %s
+    pull_policy: never
+    healthcheck:
+      test: ["CMD", "/probe", "check"]
+      interval: 1s
+      timeout: 1s
+      retries: 1
+volumes:
+`, oldID), 1)
+		write("compose.yaml", withPeer)
+		runCompose("up", "-d", "--pull", "never", "--wait", "--wait-timeout", "30")
+		if err := reader.RecordDeployBaseline(t.Context(), stackID, "full-before", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		peerID := runCompose("ps", "-q", "peer")
+		before, exists, err := db.StackDeployBaseline(t.Context(), stackID)
+		if err != nil || !exists {
+			t.Fatalf("missing full baseline: %v", err)
+		}
+		changed := strings.Replace(withPeer, "STACKLAB_TEST_MODE: ${TEST_MODE}", "STACKLAB_TEST_MODE: updated", 1)
+		write("compose.yaml", changed)
+		runCompose("up", "-d", "--pull", "never", "--wait", "--wait-timeout", "30", "app")
+		if err := reader.RecordDeploymentConfiguration(t.Context(), stackID, []string{"app"}); err != nil {
+			t.Fatal(err)
+		}
+		partial, _, err := db.StackDeployBaseline(t.Context(), stackID)
+		if err != nil || partial.ComposeSHA256 != before.ComposeSHA256 || partial.LastJobID != before.LastJobID {
+			t.Fatal("partial deployment changed the full-stack baseline")
+		}
+		eligibility, err := reader.ReviewMaintenanceRollbackEligibility(t.Context(), stackID, []string{"app"})
+		if err != nil || !eligibility["app"].Eligible {
+			t.Fatalf("updated service lost recovery: %+v %v", eligibility, err)
+		}
+		runCompose("up", "-d", "--pull", "never", "--wait", "--wait-timeout", "30")
+		if runCompose("ps", "-q", "peer") != peerID {
+			t.Fatal("fixture unexpectedly recreated the unchanged peer")
+		}
+		if err := reader.RecordDeployBaseline(t.Context(), stackID, "full-after", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		eligibility, err = reader.ReviewMaintenanceRollbackEligibility(t.Context(), stackID, nil)
+		if err != nil || !eligibility["app"].Eligible || !eligibility["peer"].Eligible {
+			t.Fatalf("full deployment lost unchanged service recovery: %+v %v", eligibility, err)
+		}
+		docker("update", "--restart", "always", peerID)
+		if err := reader.RecordDeployBaseline(t.Context(), stackID, "runtime-drift", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		eligibility, err = reader.ReviewMaintenanceRollbackEligibility(t.Context(), stackID, nil)
+		if err != nil || eligibility["peer"].Eligible {
+			t.Fatalf("deployment refresh blessed runtime drift: %+v %v", eligibility, err)
+		}
+	}
 	t.Logf("restored healthy image %s from archive; mutable tag still resolves to %s; volume marker preserved", oldID, newID)
 }
