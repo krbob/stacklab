@@ -116,6 +116,16 @@ func (c *dockerInspectContainer) UnmarshalJSON(data []byte) error {
 		}
 		stable[key] = value
 	}
+	// Inspect reports mounts as a collection; its enumeration order is not
+	// container configuration. Preserve every attribute and duplicate, while
+	// retaining the requested mount ordering separately in HostConfig.
+	if mounts, ok := stable["Mounts"].([]any); ok {
+		slices.SortFunc(mounts, func(a, b any) int {
+			left, _ := json.Marshal(a)
+			right, _ := json.Marshal(b)
+			return bytes.Compare(left, right)
+		})
+	}
 	var network struct{ Networks map[string]map[string]any }
 	decoder := json.NewDecoder(bytes.NewReader(raw["NetworkSettings"]))
 	decoder.UseNumber()
@@ -125,6 +135,15 @@ func (c *dockerInspectContainer) UnmarshalJSON(data []byte) error {
 	for _, endpoint := range network.Networks {
 		for _, key := range []string{"EndpointID", "Gateway", "IPAddress", "IPPrefixLen", "IPv6Gateway", "GlobalIPv6Address", "GlobalIPv6PrefixLen", "MacAddress"} {
 			delete(endpoint, key)
+		}
+		for _, key := range []string{"Aliases", "DNSNames"} {
+			if names, ok := endpoint[key].([]any); ok {
+				slices.SortFunc(names, func(a, b any) int {
+					left, _ := json.Marshal(a)
+					right, _ := json.Marshal(b)
+					return bytes.Compare(left, right)
+				})
+			}
 		}
 	}
 	stable["Networks"] = network.Networks

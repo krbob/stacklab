@@ -137,7 +137,8 @@ protects changes to this directory-creation policy. Other attributes, including
 unknown fields, are retained. The source comparison is conservative: changing
 another service in the same file can require re-verification after deployment.
 Container restarts and dynamically allocated addresses do not invalidate a
-receipt; recreation, image changes, runtime resource changes, ports, mounts or
+receipt. Inspect mount entries and network aliases are compared as collections;
+their enumeration order is not configuration. Recreation, image changes, runtime resource changes, ports, mounts or
 privileges do. A stale receipt cannot fall back to a matching old Compose label.
 Unsupported receipt versions and unrecognized model changes fail closed. Keep
 normal application readiness checks and image/data recovery requirements enabled.

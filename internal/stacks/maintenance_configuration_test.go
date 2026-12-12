@@ -154,3 +154,35 @@ func TestConfigurationReceiptFailsClosedAndIsReadOnly(t *testing.T) {
 		t.Fatal("removed stack retained receipt")
 	}
 }
+
+func TestRuntimeMountAndAliasOrderIsNotDrift(t *testing.T) {
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(runtimeFixture), &raw); err != nil {
+		t.Fatal(err)
+	}
+	raw["Mounts"] = append(raw["Mounts"].([]any), map[string]any{"Source": "/config", "Destination": "/config", "RW": false})
+	endpoint := raw["NetworkSettings"].(map[string]any)["Networks"].(map[string]any)["default"].(map[string]any)
+	endpoint["Aliases"] = []any{"app", "service"}
+	endpoint["DNSNames"] = []any{"container", "app", "abc"}
+	digest := func() string {
+		t.Helper()
+		data, _ := json.Marshal(raw)
+		var c dockerInspectContainer
+		if err := json.Unmarshal(data, &c); err != nil {
+			t.Fatal(err)
+		}
+		return c.runtimeFingerprint
+	}
+	original := digest()
+	mounts := raw["Mounts"].([]any)
+	mounts[0], mounts[1] = mounts[1], mounts[0]
+	endpoint["Aliases"] = []any{"service", "app"}
+	endpoint["DNSNames"] = []any{"abc", "app", "container"}
+	if got := digest(); got != original {
+		t.Fatal("equivalent inspect enumeration order invalidated receipt")
+	}
+	mounts[0].(map[string]any)["RW"] = true
+	if got := digest(); got == original {
+		t.Fatal("sorting hid changed mount permission")
+	}
+}

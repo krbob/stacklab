@@ -73,4 +73,4 @@ jobs:
             chmod 0755 old new
           )
           STACKLAB_COMPOSE_OLD="${compat_dir}/old" STACKLAB_COMPOSE_NEW="${compat_dir}/new" \
-            go test ./internal/stacks -run '^TestDockerMaintenanceComposeMigration$' -count=1 -v
+            go test ./internal/stacks -run '^TestDockerMaintenanceComposeMigration$' -count=3 -v
