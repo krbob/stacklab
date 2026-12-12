@@ -134,8 +134,10 @@ a historical configuration for an already unverifiable deployment.
 Receipt version 1 normalizes only the known `bind.create_host_path` output
 representation difference between Compose 2.26 and 5.8. The source digest still
 protects changes to this directory-creation policy. Other attributes, including
-unknown fields, are retained. The source comparison is conservative: changing
-another service in the same file can require re-verification after deployment.
+unknown fields, are retained. Service-scoped updates refresh evidence for their verified services without
+marking the whole stack deployed. After a verified full-stack deployment,
+unchanged services are rebound to the new source only when their effective
+configuration and actual runtime still match.
 Container restarts and dynamically allocated addresses do not invalidate a
 receipt. Inspect mount entries and network aliases are compared as collections;
 their enumeration order is not configuration. Recreation, image changes, runtime resource changes, ports, mounts or

@@ -63,6 +63,7 @@ type stackReader interface {
 	RunMaintenanceStep(ctx context.Context, stackID, action string, options stacks.MaintenanceStepOptions) (string, error)
 	RunMaintenanceStepStreaming(ctx context.Context, stackID, action string, options stacks.MaintenanceStepOptions, onProgress func(stacks.StepProgress)) (string, error)
 	RecordDeployBaseline(ctx context.Context, stackID, jobID string, deployedAt time.Time) error
+	RecordDeploymentConfiguration(ctx context.Context, stackID string, serviceNames []string) error
 	InvalidateImageUpdateStatus(ctx context.Context, stackID string, serviceNames []string) error
 }
 
@@ -455,6 +456,13 @@ func (s *Service) ExecuteUpdate(ctx context.Context, job store.Job, run UpdateRu
 		if deploymentAccepted && step.TargetStackID != "" && step.TargetServiceNames == nil {
 			if baselineErr := s.stackReader.RecordDeployBaseline(ctx, step.TargetStackID, job.ID, time.Now().UTC()); baselineErr != nil && s.logger != nil {
 				s.logger.Warn("record deploy baseline failed", slog.String("stack_id", step.TargetStackID), slog.String("job_id", job.ID), slog.String("err", baselineErr.Error()))
+			}
+		}
+		// Refresh evidence only after the health window succeeds, including
+		// partial updates and full updates without prepared image recovery.
+		if step.Action == "verify_after" && step.TargetStackID != "" && (step.TargetServiceNames != nil || !state.prepared) {
+			if err := s.stackReader.RecordDeploymentConfiguration(ctx, step.TargetStackID, step.TargetServiceNames); err != nil && s.logger != nil {
+				s.logger.Warn("record deployed service configuration failed", slog.String("stack_id", step.TargetStackID), slog.String("job_id", job.ID))
 			}
 		}
 

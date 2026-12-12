@@ -237,6 +237,13 @@ func (s *ServiceReader) RecordMaintenanceConfiguration(ctx context.Context, stac
 	return s.recordMaintenanceConfiguration(ctx, stackID, names, false)
 }
 
+// RecordDeploymentConfiguration refreshes only the verified deployed services.
+// It must not mark the entire source file as deployed after a partial update.
+func (s *ServiceReader) RecordDeploymentConfiguration(ctx context.Context, stackID string, names []string) error {
+	_, err := s.recordMaintenanceConfiguration(ctx, stackID, names, true)
+	return err
+}
+
 func (s *ServiceReader) recordMaintenanceConfiguration(ctx context.Context, stackID string, names []string, deployed bool) ([]string, error) {
 	if s.store == nil {
 		return nil, nil
@@ -270,7 +277,10 @@ func (s *ServiceReader) recordMaintenanceConfiguration(ctx context.Context, stac
 		}
 		next := maintenanceConfigurationService{Source: source, Model: models[name], Runtime: health.runtimeFingerprint, Containers: health.containerIDs}
 		if old, exists := receipt.Services[name]; exists && old != next {
-			if !deployed || old.Containers == next.Containers {
+			// A full deployment can leave an unchanged service running while
+			// another service changes the shared source file. Rebind its source
+			// only when both the effective model and actual runtime still match.
+			if !deployed || (old.Containers == next.Containers && (old.Model != next.Model || old.Runtime != next.Runtime)) {
 				continue
 			}
 		}
