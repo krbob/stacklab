@@ -42,6 +42,13 @@ func TestGitIncomingReviewDownloadAndAudit(t *testing.T) {
 	runInternalGit(t, laptop, "add", ".")
 	runInternalGit(t, laptop, "commit", "-m", "External change")
 	runInternalGit(t, laptop, "push")
+	runtimePath := filepath.Join(cfg.RootDir, "data", "runtime.db")
+	if err := os.MkdirAll(filepath.Dir(runtimePath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(runtimePath, []byte("local runtime data\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	for _, endpoint := range []string{"incoming", "incoming/diff", "pull"} {
 		response := performInternalJSONRequest(t, served, http.MethodPost, "/api/git/workspace/"+endpoint, map[string]any{}, nil)
 		if response.Code != http.StatusUnauthorized {
@@ -65,7 +72,7 @@ func TestGitIncomingReviewDownloadAndAudit(t *testing.T) {
 	}
 	var review gitworkspace.IncomingResponse
 	decodeInternalResponse(t, response, &review)
-	if !review.CanPull {
+	if !review.CanPull || review.LocalChanges != 1 {
 		t.Fatalf("not pullable: %+v", review)
 	}
 	request := gitworkspace.PullRequest{ExpectedState: review.ExpectedState}
@@ -103,6 +110,9 @@ func TestGitIncomingReviewDownloadAndAudit(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(cfg.RootDir, "config/demo/incoming.conf")); string(b) != "external change\n" {
 		t.Fatal("download missing")
+	}
+	if b, _ := os.ReadFile(runtimePath); string(b) != "local runtime data\n" {
+		t.Fatal("download changed unrelated runtime data")
 	}
 	jobs, err := handler.jobs.ListActive(context.Background())
 	if err != nil || len(jobs.Items) != 0 {

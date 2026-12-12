@@ -112,6 +112,12 @@ func TestIncomingRejectsChangedReviewAndLocalChanges(t *testing.T) {
 			t.Parallel()
 			s, laptop, cfg := incomingFixture(t)
 			writeIncomingFile(t, laptop, "config/demo/app.conf", "new\n")
+			if scenario == "tracked outside roots" {
+				writeIncomingFile(t, laptop, "README.md", "remote\n")
+			}
+			if scenario == "untracked outside roots" {
+				writeIncomingFile(t, laptop, "notes.txt", "remote\n")
+			}
 			pushIncoming(t, laptop)
 			review, err := s.Incoming(context.Background())
 			if err != nil {

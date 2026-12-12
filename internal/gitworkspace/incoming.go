@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -199,7 +200,14 @@ func (s *Service) incoming(ctx context.Context, fetch bool) (IncomingResponse, e
 		}
 		result.Files = append(result.Files, IncomingFile{Path: path, Status: records[i], StackID: stackID, Managed: managed})
 	}
-	blocked, err := s.checkoutBlockReason(ctx, result.HeadCommit, result.TargetCommit, result.LocalChanges)
+	// Reconciliation still needs a clean checkout. A fast-forward can preserve
+	// unrelated local edits and runtime files; ask Git whether this exact update
+	// is safe instead of treating every dirty path as a collision.
+	localChanges := 0
+	if result.AheadCount > 0 {
+		localChanges = result.LocalChanges
+	}
+	blocked, err := s.checkoutBlockReason(ctx, result.HeadCommit, result.TargetCommit, localChanges)
 	if err != nil {
 		return result, err
 	}
@@ -209,9 +217,89 @@ func (s *Service) incoming(ctx context.Context, fetch bool) (IncomingResponse, e
 		result.CanReconcile = blocked == ""
 		return result, nil
 	}
+	if blocked == "" {
+		blocked, err = s.fastForwardBlockReason(ctx, result.HeadCommit, result.TargetCommit, dirty, result.Files)
+		if err != nil {
+			return result, err
+		}
+	}
 	result.BlockedReason = blocked
 	result.CanPull = blocked == ""
 	return result, nil
+}
+
+func (s *Service) fastForwardBlockReason(ctx context.Context, head, target string, dirty []byte, files []IncomingFile) (string, error) {
+	changed := make(map[string]bool, len(files))
+	parents := make(map[string]bool)
+	paths := make([]string, 0, len(files))
+	for _, file := range files {
+		changed[file.Path] = true
+		paths = append(paths, file.Path)
+		for parent := filepath.ToSlash(filepath.Dir(file.Path)); parent != "."; parent = filepath.ToSlash(filepath.Dir(parent)) {
+			parents[parent] = true
+		}
+	}
+	// Retain the operator's uncommitted intent even where Git would accept a
+	// checkout (for example an unstaged deletion or an edit equal to the target).
+	// Porcelain output has renames disabled, so each NUL record is XY + path.
+	for _, record := range strings.Split(string(dirty), "\x00") {
+		if record == "" {
+			continue
+		}
+		if len(record) < 4 {
+			return "", ErrRemoteFailed
+		}
+		path := strings.TrimSuffix(record[3:], "/")
+		if parents[path] {
+			return "checkout_conflict", nil
+		}
+		for candidate := path; candidate != "."; candidate = filepath.ToSlash(filepath.Dir(candidate)) {
+			if changed[candidate] {
+				return "checkout_conflict", nil
+			}
+		}
+	}
+	// read-tree on recent Git versions can overwrite ignored files. Inspect only
+	// incoming paths (and non-directory parents) without exclusion rules so the
+	// preview also protects ignored data, without scanning unrelated data trees.
+	for parent := range parents {
+		info, err := os.Lstat(filepath.Join(s.workspaceRoot, filepath.FromSlash(parent)))
+		if errors.Is(err, os.ErrPermission) {
+			return "", ErrPermissionDenied
+		}
+		if err == nil && !info.IsDir() {
+			paths = append(paths, parent)
+		}
+	}
+	if len(paths) > 0 {
+		args := append([]string{"--literal-pathspecs", "ls-files", "--others", "-z", "--"}, paths...)
+		untracked, err := s.syncGit(ctx, args...)
+		if err != nil {
+			return "", err
+		}
+		if len(untracked) > 0 {
+			return "checkout_conflict", nil
+		}
+	}
+	// -n checks the two-tree checkout without updating the real index or files.
+	// The final merge repeats Git's checks with --no-overwrite-ignore to protect
+	// against files changing after this preview.
+	_, stderr, err := s.runGit(ctx, "-c", "core.hooksPath=/dev/null", "-c", "submodule.recurse=false",
+		"read-tree", "--dry-run", "--no-recurse-submodules", "-m", "-u", head, target)
+	if err == nil {
+		return "", nil
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	classified := safeSyncError(stderr, err)
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && errors.Is(classified, ErrRemoteFailed) {
+		// Keep raw diagnostics private: they can include local paths and Git
+		// configuration. A rejected preflight is never permission to force a pull.
+		return "checkout_conflict", nil
+	}
+	return "", classified
 }
 
 func (s *Service) checkoutBlockReason(ctx context.Context, head, target string, localChanges int) (string, error) {

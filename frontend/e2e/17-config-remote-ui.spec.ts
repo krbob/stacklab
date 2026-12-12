@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 
 const review = {
   available: true, branch: 'main', upstream_name: 'origin/main', head_commit: 'a'.repeat(40), target_commit: 'b'.repeat(40),
-  ahead_count: 0, behind_count: 1, checked_at: '2026-11-21T12:00:00Z', can_pull: true, expected_state: 'c'.repeat(64),
+  ahead_count: 0, behind_count: 1, local_changes: 491, checked_at: '2026-11-21T12:00:00Z', can_pull: true, expected_state: 'c'.repeat(64),
   files: [{ path: 'config/demo/application-with-a-long-configuration-name.conf', status: 'M', stack_id: 'demo', managed: true }, { path: 'README.md', status: 'M', stack_id: null, managed: false }],
 }
 const receipt = { branch: 'main', base_commit: review.head_commit, head_commit: review.target_commit, downloaded_at: review.checked_at, files: review.files }
@@ -44,6 +44,8 @@ test.describe('Remote configuration review', () => {
       const state = await fixture(page)
       await page.goto('/config/remote')
       await expect(page.getByRole('heading', { name: 'Remote updates', exact: true })).toBeVisible()
+      await expect(page.getByText(/491 uncommitted files.*Unrelated local files and edits will be preserved/)).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Download reviewed changes' })).toBeEnabled()
       await page.getByRole('button', { name: /application-with-a-long-configuration/ }).click()
       await expect(page.getByText('+listen=9090', { exact: true })).toBeVisible()
       await page.evaluate(() => document.fonts.ready)

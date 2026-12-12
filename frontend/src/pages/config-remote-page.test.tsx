@@ -64,11 +64,24 @@ describe('Remote configuration updates', () => {
     expect(screen.getByRole('button', { name: 'Reload configuration' })).toBeDisabled()
   })
 
-  it.each(['local_changes', 'diverged'])('shows why %s blocks downloading', async (blocked) => {
+  it.each(['local_changes', 'diverged', 'checkout_conflict'])('shows why %s blocks downloading', async (blocked) => {
     vi.mocked(api.checkGitIncoming).mockResolvedValue({ ...incoming, can_pull: false, blocked_reason: blocked })
     page()
     expect(await screen.findByRole('button', { name: 'Download reviewed changes' })).toBeDisabled()
     expect(api.pullGitWorkspace).not.toHaveBeenCalled()
+    if (blocked === 'checkout_conflict') expect(screen.getByText(/Git cannot safely update one or more incoming paths/)).toBeInTheDocument()
+  })
+
+  it('allows a safe download with unrelated runtime files and local edits', async () => {
+    vi.mocked(api.checkGitIncoming).mockResolvedValue({ ...incoming, local_changes: 491 })
+    page()
+    const download = await screen.findByRole('button', { name: 'Download reviewed changes' })
+    expect(download).toBeEnabled()
+    expect(screen.getByText(/491 uncommitted files.*Unrelated local files and edits will be preserved/)).toBeInTheDocument()
+    fireEvent.click(download)
+    expect(api.pullGitWorkspace).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Download configuration' }))
+    await waitFor(() => expect(api.pullGitWorkspace).toHaveBeenCalledWith('review-token'))
   })
 
   it('keeps the review and error after a rejected download without starting containers', async () => {
