@@ -197,6 +197,29 @@ volumes:
 	}
 	t.Cleanup(func() { _ = db.Close() })
 	reader.AttachStore(db)
+	assertReceipt := func(stage string) {
+		t.Helper()
+		b, _, err := reader.CaptureMaintenanceHealth(t.Context(), stackID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolved, err := reader.maintenanceHealthConfig(t.Context(), stackID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, models, err := reader.maintenanceConfigurationDigests(stackID, resolved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		receipt, _, err := reader.loadMaintenanceConfiguration(t.Context(), stackID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, observed := receipt.Services["app"], b.before["app"]
+		if saved.Source != source || saved.Model != models["app"] || saved.Runtime != observed.runtimeFingerprint || saved.Containers != observed.containerIDs {
+			t.Fatalf("%s: receipt differs: source=%t model=%t runtime=%t containers=%t", stage, saved.Source == source, saved.Model == models["app"], saved.Runtime == observed.runtimeFingerprint, saved.Containers == observed.containerIDs)
+		}
+	}
 	if names, err := reader.RecordMaintenanceConfiguration(t.Context(), stackID, nil); err != nil || !slices.Equal(names, []string{"app"}) {
 		t.Fatalf("record configuration: %v, %v", names, err)
 	}
@@ -223,6 +246,7 @@ volumes:
 			t.Fatal("fixture did not reproduce a cross-version Compose hash mismatch")
 		}
 	}
+	assertReceipt("after Compose selection")
 	assertDrift := func(file, newText, original string) {
 		t.Helper()
 		write(file, newText)
@@ -261,6 +285,7 @@ volumes:
 		t.Fatalf("blessed runtime drift: %v %v", recorded, err)
 	}
 	docker("update", "--restart", "no", id)
+	assertReceipt("after restoring restart policy")
 	baseline, _, err := reader.CaptureMaintenanceHealth(t.Context(), stackID, nil)
 	if err != nil {
 		t.Fatal(err)
