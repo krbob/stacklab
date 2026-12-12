@@ -106,6 +106,42 @@ manifest for manual recovery; confirm application readiness before manually
 cleaning the retained material. Never apply a recovery archive to a different
 path or silently broaden its approved scope.
 
+### Preserve recovery eligibility across Compose upgrades
+
+Compose's `com.docker.compose.config-hash` is version dependent. Stacklab also
+stores a versioned verification receipt in its private database after a verified
+deployment or recovery. It contains digests of the Compose source, resolved
+service configuration and actual container configuration, identities and image
+IDs. It does not store resolved environment values. Eligibility reads never
+create or refresh evidence.
+
+Before replacing Compose on an existing installation, run the installed Stacklab
+binary with the **same environment and account as its systemd service**, while the
+old Compose can still verify the deployed hashes:
+
+```sh
+/usr/lib/stacklab/bin/stacklab verify-deployed-config STACK [STACK...]
+/usr/lib/stacklab/bin/stacklab verify-deployed-config --check STACK [STACK...]
+```
+
+The command takes an exclusive host maintenance lease and reports exactly which
+services were recorded. Compare `--check` results before and after the Compose
+upgrade. Zero recorded services is not migration success: inspect eligibility
+and keep the old Compose available until protected services are verified. The
+bootstrap inherits the existing Compose-label verification; it cannot establish
+a historical configuration for an already unverifiable deployment.
+
+Receipt version 1 normalizes only the known `bind.create_host_path` output
+representation difference between Compose 2.26 and 5.8. The source digest still
+protects changes to this directory-creation policy. Other attributes, including
+unknown fields, are retained. The source comparison is conservative: changing
+another service in the same file can require re-verification after deployment.
+Container restarts and dynamically allocated addresses do not invalidate a
+receipt; recreation, image changes, runtime resource changes, ports, mounts or
+privileges do. A stale receipt cannot fall back to a matching old Compose label.
+Unsupported receipt versions and unrecognized model changes fail closed. Keep
+normal application readiness checks and image/data recovery requirements enabled.
+
 ## Configure Copies
 
 Open **Backups → Destinations**, follow connection, credentials and verification,

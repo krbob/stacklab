@@ -52,6 +52,9 @@ func (s *ServiceReader) reviewMaintenanceRollbackBaseline(ctx context.Context, b
 		return rollbackEligibilityReview{}, errors.New("Compose configuration changed since the pre-update health check")
 	}
 	canonical, prior, hashErr := s.rollbackConfigHashes(ctx, baseline, resolved)
+	if hashErr == nil {
+		baseline, prior, hashErr = s.verifyMaintenanceConfiguration(ctx, baseline, resolved, prior)
+	}
 	if ctx.Err() != nil {
 		return rollbackEligibilityReview{}, ctx.Err()
 	}

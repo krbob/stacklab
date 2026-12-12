@@ -765,7 +765,7 @@ func (s *ServiceReader) RecordDeployBaseline(ctx context.Context, stackID, jobID
 	} else if err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("read env file for deploy baseline: %w", err)
 	}
-	return s.store.UpsertStackDeployBaseline(ctx, store.StackDeployBaseline{
+	err = s.store.UpsertStackDeployBaseline(ctx, store.StackDeployBaseline{
 		StackID:        stackID,
 		ComposeSHA256:  contentSHA256(string(composeBytes)),
 		EnvSHA256:      contentSHA256(env),
@@ -775,6 +775,13 @@ func (s *ServiceReader) RecordDeployBaseline(ctx context.Context, stackID, jobID
 		LastDeployedAt: deployedAt.UTC(),
 		LastJobID:      jobID,
 	})
+	if err != nil {
+		return err
+	}
+	if _, err := s.recordMaintenanceConfiguration(ctx, stackID, nil, true); err != nil && s.logger != nil {
+		s.logger.Warn("could not record verified deployed configuration", "stack", stackID)
+	}
+	return nil
 }
 
 func (s *ServiceReader) InvalidateImageUpdateStatus(ctx context.Context, stackID string, serviceNames []string) error {
@@ -1003,11 +1010,12 @@ type definitionSnapshot struct {
 }
 
 type dockerInspectContainer struct {
-	ID           string `json:"Id"`
-	Name         string `json:"Name"`
-	Image        string `json:"Image"`
-	RestartCount int    `json:"RestartCount"`
-	Mounts       []struct {
+	runtimeFingerprint string
+	ID                 string `json:"Id"`
+	Name               string `json:"Name"`
+	Image              string `json:"Image"`
+	RestartCount       int    `json:"RestartCount"`
+	Mounts             []struct {
 		Type        string
 		Name        string
 		Destination string
