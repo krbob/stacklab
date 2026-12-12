@@ -503,6 +503,71 @@ describe('ConfigPage', () => {
     expect(screen.getAllByText('/opt/stacklab/config', { exact: true })[0]).toBeInTheDocument()
   })
 
+  it('repairs only the blocked directory from mobile and reloads the shared tree', async () => {
+    const error = Object.assign(new Error('Directory is not readable [Request ID: req_282d462e8dde41d6ea587916ad28eba]'), {
+      code: 'permission_denied',
+      details: { repair_capability: { supported: true, recursive: true } },
+    })
+    mockGetConfigTree.mockRejectedValueOnce(error).mockResolvedValueOnce(demoTree)
+    let finishRepair!: () => void
+    mockRepairConfigWorkspacePermissions.mockImplementationOnce(() => new Promise<void>((resolve) => { finishRepair = resolve }))
+
+    renderPage('/config?path=demo')
+    expect(await screen.findByRole('button', { name: 'Repair access' })).toBeEnabled()
+    expect(mockRepairConfigWorkspacePermissions).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('config-open-tree'))
+    const mobile = within(screen.getByRole('dialog', { name: 'Config workspace' }))
+    fireEvent.click(mobile.getByRole('button', { name: 'Repair access' }))
+
+    expect(mockRepairConfigWorkspacePermissions).toHaveBeenCalledExactlyOnceWith({ path: 'demo', recursive: false })
+    expect(mobile.getByRole('button', { name: 'Repairing...' })).toBeDisabled()
+    expect(mobile.getByRole('button', { name: 'Retry config files' })).toBeDisabled()
+    await act(async () => { finishRepair() })
+    expect(await mobile.findByRole('button', { name: 'app.conf' })).toBeInTheDocument()
+    expect(mockGetConfigTree).toHaveBeenNthCalledWith(2, 'demo')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps a failed directory repair visible and allows another attempt', async () => {
+    mockGetConfigTree.mockRejectedValue(Object.assign(new Error('Directory is not readable'), {
+      code: 'permission_denied',
+      details: { repair_capability: { supported: true, recursive: true } },
+    }))
+    mockRepairConfigWorkspacePermissions.mockRejectedValueOnce(new Error('Helper unavailable'))
+    renderPage('/config?path=demo')
+    fireEvent.click(await screen.findByRole('button', { name: 'Repair access' }))
+    expect(await screen.findByText('Repair failed: Helper unavailable')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Repair access' })).toBeEnabled()
+    expect(mockGetConfigTree).toHaveBeenCalledOnce()
+  })
+
+  it('explains unavailable directory repair without offering an unsupported action', async () => {
+    mockGetConfigTree.mockRejectedValue(Object.assign(new Error('Directory is not readable'), {
+      code: 'permission_denied',
+      details: { repair_capability: unsupportedRepairCapability },
+    }))
+    renderPage('/config?path=demo')
+    expect(await screen.findByRole('alert')).toHaveTextContent(unsupportedRepairCapability.reason)
+    expect(screen.queryByRole('button', { name: 'Repair access' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open config root' })).toBeEnabled()
+  })
+
+  it('does not navigate back when a directory repair finishes after leaving the directory', async () => {
+    mockGetConfigTree.mockRejectedValueOnce(Object.assign(new Error('Directory is not readable'), {
+      code: 'permission_denied',
+      details: { repair_capability: { supported: true, recursive: true } },
+    })).mockResolvedValueOnce(rootTree)
+    let finishRepair!: () => void
+    mockRepairConfigWorkspacePermissions.mockImplementationOnce(() => new Promise<void>((resolve) => { finishRepair = resolve }))
+    const { router } = renderPage('/config?path=demo')
+    fireEvent.click(await screen.findByRole('button', { name: 'Repair access' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open config root' }))
+    expect(await screen.findByRole('button', { name: 'demo' })).toBeInTheDocument()
+    await act(async () => { finishRepair() })
+    expect(router.state.location.search).toBe('')
+    expect(mockGetConfigTree).toHaveBeenCalledTimes(2)
+  })
+
   it('requires confirmation before discarding config file changes', async () => {
     mockGetConfigTree
       .mockResolvedValueOnce(rootTree)

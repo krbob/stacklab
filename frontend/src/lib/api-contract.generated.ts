@@ -4066,6 +4066,12 @@ export interface operations {
       };
       401: components["responses"]["ErrorUnauthorized"];
       404: components["responses"]["ErrorNotFound"];
+      /** @description Directory access denied. Error details include repair_capability with availability and an optional reason. */
+      409: {
+        content: {
+          "application/json": components["schemas"]["ErrorResponse"];
+        };
+      };
     };
   };
   getDockerAdminDaemonConfig: {

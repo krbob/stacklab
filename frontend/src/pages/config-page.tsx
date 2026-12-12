@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { File, FileQuestion, FileWarning, Folder, FolderKanban, GitBranch, Plus } from 'lucide-react'
 import { getConfigTree, getConfigFile, saveConfigFile, deleteConfigFile, deleteGitWorkspaceFile, restoreGitWorkspaceFile, repairConfigWorkspacePermissions, repairStackWorkspacePermissions, getGitWorkspaceStatus, getGitWorkspaceDiff } from '@/lib/api-client'
-import type { ConfigTreeEntry, ConfigFileResponse, GitStatusItem, GitDiffResponse } from '@/lib/api-types'
+import type { ConfigTreeEntry, ConfigFileResponse, GitStatusItem, GitDiffResponse, WorkspaceRepairCapability } from '@/lib/api-types'
 import { YamlEditor } from '@/components/yaml-editor'
 import { DiffView } from '@/components/diff-view'
 import { GitCommitBar } from '@/components/git-commit-bar'
@@ -17,7 +17,7 @@ import { GitSyncBanner } from '@/components/git-sync-banner'
 import { checkGitSync } from '@/hooks/use-git-sync'
 
 type Mode = 'files' | 'changes'
-type TreeLoadError = { message: string; path: string }
+type TreeLoadError = { message: string; path: string; permissionDenied: boolean; repairCapability?: WorkspaceRepairCapability }
 type DeleteTarget = Pick<ConfigFileResponse, 'path' | 'name' | 'modified_at'> & { source?: 'changes'; untracked?: boolean }
 
 const entryIcons: Record<string, typeof File> = {
@@ -49,6 +49,8 @@ export function ConfigPage() {
   const [parentPath, setParentPath] = useState<string | null>(null)
   const [treeLoading, setTreeLoading] = useState(true)
   const [treeError, setTreeError] = useState<TreeLoadError | null>(null)
+  const [treeRepairing, setTreeRepairing] = useState(false)
+  const [treeRepairError, setTreeRepairError] = useState<string | null>(null)
   const treeRequestIdRef = useRef(0)
 
   const [selectedFile, setSelectedFile] = useState<ConfigFileResponse | null>(null)
@@ -103,6 +105,8 @@ export function ConfigPage() {
     const requestId = ++treeRequestIdRef.current
     setTreeLoading(true)
     setTreeError(null)
+    setTreeRepairing(false)
+    setTreeRepairError(null)
     try {
       const result = await getConfigTree(path || undefined)
       if (requestId !== treeRequestIdRef.current) return
@@ -112,14 +116,29 @@ export function ConfigPage() {
       setTreePath(result.current_path)
     } catch (err) {
       if (requestId !== treeRequestIdRef.current) return
-      setTreeError({
-        message: err instanceof Error ? err.message : 'Failed to load tree',
-        path,
-      })
+      setTreeError(configTreeError(err, path))
     } finally {
       if (requestId === treeRequestIdRef.current) setTreeLoading(false)
     }
   }, [])
+
+  const repairTreeAccess = async () => {
+    if (!treeError?.repairCapability?.supported || treeRepairing) return
+    const requestId = treeRequestIdRef.current
+    const path = treeError.path
+    setTreeRepairing(true)
+    setTreeRepairError(null)
+    try {
+      await repairConfigWorkspacePermissions({ path, recursive: false })
+      if (requestId === treeRequestIdRef.current) await loadTree(path)
+    } catch (err) {
+      if (requestId === treeRequestIdRef.current) {
+        setTreeRepairError(err instanceof Error ? err.message : 'Failed to repair directory access')
+      }
+    } finally {
+      if (requestId === treeRequestIdRef.current) setTreeRepairing(false)
+    }
+  }
 
   useEffect(() => {
     setSelectedFile(null)
@@ -452,6 +471,11 @@ export function ConfigPage() {
                 retryLabel="Retry config files"
                 onRetry={() => { void loadTree(treeError.path) }}
                 onOpenRoot={treeError.path ? () => navigateDir('') : undefined}
+                permissionDenied={treeError.permissionDenied}
+                repairCapability={treeError.repairCapability}
+                onRepair={() => { void repairTreeAccess() }}
+                repairing={treeRepairing}
+                repairError={treeRepairError}
               />
             )}
             {!treeLoading && !treeError && (
@@ -639,6 +663,11 @@ export function ConfigPage() {
                 retryLabel="Retry config files"
                 onRetry={() => { void loadTree(treeError.path) }}
                 onOpenRoot={treeError.path ? () => navigateDir('') : undefined}
+                permissionDenied={treeError.permissionDenied}
+                repairCapability={treeError.repairCapability}
+                onRepair={() => { void repairTreeAccess() }}
+                repairing={treeRepairing}
+                repairError={treeRepairError}
               />
             )}
             {!treeLoading && !treeError && (
@@ -1051,11 +1080,36 @@ export function ConfigPage() {
   )
 }
 
-function WorkspaceLoadError({ message, retryLabel, onRetry, onOpenRoot }: {
+function configTreeError(error: unknown, path: string): TreeLoadError {
+  const result: TreeLoadError = {
+    message: error instanceof Error ? error.message : 'Failed to load tree',
+    path,
+    permissionDenied: false,
+  }
+  if (!error || typeof error !== 'object' || !('code' in error) || error.code !== 'permission_denied') return result
+  result.permissionDenied = true
+  if (!('details' in error) || !error.details || typeof error.details !== 'object' || !('repair_capability' in error.details)) return result
+  const capability = error.details.repair_capability
+  if (capability && typeof capability === 'object' && 'supported' in capability && typeof capability.supported === 'boolean') {
+    result.repairCapability = {
+      supported: capability.supported,
+      recursive: false,
+      reason: 'reason' in capability && typeof capability.reason === 'string' ? capability.reason : undefined,
+    }
+  }
+  return result
+}
+
+function WorkspaceLoadError({ message, retryLabel, onRetry, onOpenRoot, permissionDenied, repairCapability, onRepair, repairing, repairError }: {
   message: string
   retryLabel: string
   onRetry: () => void
   onOpenRoot?: () => void
+  permissionDenied?: boolean
+  repairCapability?: WorkspaceRepairCapability
+  onRepair?: () => void
+  repairing?: boolean
+  repairError?: string | null
 }) {
   return (
     <div
@@ -1063,11 +1117,30 @@ function WorkspaceLoadError({ message, retryLabel, onRetry, onOpenRoot }: {
       className="min-w-0 wrap-anywhere rounded-md border border-[var(--danger)]/20 bg-[var(--danger)]/5 px-3 py-2 text-xs text-[var(--danger)]"
     >
       <p>{message}</p>
+      {permissionDenied && (
+        <p className="mt-2 text-[var(--muted)]">
+          {repairCapability?.supported
+            ? 'Repair access to this directory only. Files and subdirectories keep their current permissions.'
+            : (repairCapability?.reason ?? 'Ask the host administrator to check directory ownership and access permissions for the Stacklab service account.')}
+        </p>
+      )}
+      {repairError && <p className="mt-2">Repair failed: {repairError}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
+        {repairCapability?.supported && onRepair && (
+          <button
+            type="button"
+            onClick={onRepair}
+            disabled={repairing}
+            className="rounded-md border border-[var(--danger)]/30 px-2 py-1 hover:bg-[var(--danger)]/10 disabled:opacity-40"
+          >
+            {repairing ? 'Repairing...' : 'Repair access'}
+          </button>
+        )}
         <button
           type="button"
           onClick={onRetry}
-          className="rounded-md border border-[var(--danger)]/30 px-2 py-1 hover:bg-[var(--danger)]/10"
+          disabled={repairing}
+          className="rounded-md border border-[var(--danger)]/30 px-2 py-1 hover:bg-[var(--danger)]/10 disabled:opacity-40"
         >
           {retryLabel}
         </button>

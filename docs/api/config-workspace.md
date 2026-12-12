@@ -140,6 +140,14 @@ Notes:
   - then files
   - alphabetical within each group
 
+An unreadable directory returns `409 permission_denied` with
+`details.repair_capability`. When supported, the UI offers explicit,
+non-recursive repair of that directory through the existing repair endpoint,
+then reloads the listing. Child permissions are unchanged. If repair is
+unavailable, the capability reason explains how to restore access. The managed
+config root itself cannot be repaired through this endpoint; paths blocked by
+an inaccessible parent must have the parent access restored first.
+
 ## `GET /api/config/workspace/file`
 
 Purpose:

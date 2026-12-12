@@ -114,6 +114,7 @@ type DockerRegistryReader interface {
 }
 
 type ConfigWorkspaceReader interface {
+	RepairCapability(ctx context.Context, currentPath string) workspacerepair.Capability
 	Tree(ctx context.Context, currentPath string) (configworkspace.TreeResponse, error)
 	File(ctx context.Context, filePath string) (configworkspace.FileResponse, error)
 	SaveFile(ctx context.Context, request configworkspace.SaveFileRequest) (configworkspace.SaveFileResponse, error)

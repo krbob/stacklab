@@ -923,6 +923,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '404':
           $ref: '#/components/responses/ErrorNotFound'
+        '409':
+          description: Directory access denied. Error details include repair_capability with availability and an optional reason.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /config/workspace/file:
     get:
       tags: [Config]

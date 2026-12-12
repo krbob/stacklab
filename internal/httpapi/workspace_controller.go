@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 
 	"stacklab/internal/auth"
@@ -49,8 +50,10 @@ func (h *workspaceController) handleConfigWorkspaceTree(w http.ResponseWriter, r
 			writeError(w, http.StatusNotFound, "not_found", "Workspace path was not found.", nil)
 		case errors.Is(err, configworkspace.ErrPathNotDirectory):
 			writeError(w, http.StatusBadRequest, "path_not_directory", "Path is not a directory.", nil)
-		case errors.Is(err, configworkspace.ErrPermissionDenied):
-			writeError(w, http.StatusConflict, "permission_denied", "Config workspace path is not readable by the Stacklab service.", nil)
+		case errors.Is(err, configworkspace.ErrPermissionDenied), errors.Is(err, os.ErrPermission):
+			writeError(w, http.StatusConflict, "permission_denied", "Config workspace path is not readable by the Stacklab service.", map[string]any{
+				"repair_capability": h.configFiles.RepairCapability(r.Context(), r.URL.Query().Get("path")),
+			})
 		default:
 			h.logger.Error("config workspace tree failed", slog.String("err", err.Error()))
 			writeError(w, http.StatusInternalServerError, "internal_error", "Failed to load config workspace tree.", nil)
