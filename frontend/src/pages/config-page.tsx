@@ -1060,7 +1060,7 @@ function WorkspaceLoadError({ message, retryLabel, onRetry, onOpenRoot }: {
   return (
     <div
       role="alert"
-      className="rounded-md border border-[var(--danger)]/20 bg-[var(--danger)]/5 px-3 py-2 text-xs text-[var(--danger)]"
+      className="min-w-0 wrap-anywhere rounded-md border border-[var(--danger)]/20 bg-[var(--danger)]/5 px-3 py-2 text-xs text-[var(--danger)]"
     >
       <p>{message}</p>
       <div className="mt-2 flex flex-wrap gap-2">
