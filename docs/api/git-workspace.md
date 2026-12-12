@@ -71,8 +71,14 @@ choice or reconciliation before push. There is no unattended polling/deployment.
 
 All three require an authenticated same-origin request. An unavailable Git
 checkout or missing upstream is represented in the review. Stale reviews return
-`409 edit_conflict`; local edits, divergence, unfinished operations or submodules
-block download. Permission, authentication and SSH identity errors use existing
+`409 edit_conflict`; local edits overlapping incoming paths, untracked or ignored
+file collisions, divergence, unfinished operations or submodules block download.
+Unrelated local edits and runtime files do not block a fast-forward and are
+preserved. `can_pull` is based on collision checks and a native dry-run checkout,
+not on `local_changes == 0`. A rejected checkout returns
+`blocked_reason: "checkout_conflict"`. Approval repeats these checks and returns
+`409 pull_blocked` if the checkout is no longer safe. Reconciliation continues to
+require a clean checkout. Permission, authentication and SSH identity errors use existing
 Git error codes; generic failures return sanitized `502 git_sync_failed`.
 
 Download uses native fast-forward checkout, disables hooks/autostash/submodule

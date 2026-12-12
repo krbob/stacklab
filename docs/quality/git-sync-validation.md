@@ -1,5 +1,23 @@
 # Incoming Git configuration validation
 
+## Fast-forward local-file preservation — 2026-12-12
+
+Fast-forward download now distinguishes unrelated local edits/runtime files from
+collisions with incoming paths. Native Git regression fixtures cover preservation
+of tracked edits, separate staged/unstaged content, local deletions, untracked
+runtime files and an incoming `.gitignore` beside existing runtime data. Preview
+must leave HEAD, index bytes and configuration unchanged. Literal pathspecs are
+checked without interpreting filename metacharacters.
+
+Overlapping tracked/staged edits, deletions, untracked/ignored files, and both
+file/directory collision directions remain blocked, including collisions created
+after review. The final merge still uses `--no-overwrite-ignore`. Reconciliation
+retains its clean-checkout requirement. API coverage verifies that unrelated
+runtime data survives an audited download; UI coverage checks that 491 unrelated
+files do not disable the reviewed download button.
+
+The earlier results below describe the original, stricter clean-checkout policy.
+
 Validation date: 2026-11-21. Scope: the
 [incoming configuration workflow](../product/git-incoming-changes.md) and
 [Git API contract](../api/git-workspace.md#incoming-changes-and-configuration-reload).

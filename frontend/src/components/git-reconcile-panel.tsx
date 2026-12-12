@@ -85,6 +85,8 @@ export function GitReconcilePanel({ incoming, disabled, onApplied }: { incoming:
   const conflict = draft?.conflicts.find((item) => item.path === file?.path)
   const unresolved = draft?.conflicts.filter((item) => !item.resolved).length ?? 0
 
+  if (!loading && !error && !draft && !((incoming?.ahead_count ?? 0) > 0 && (incoming?.behind_count ?? 0) > 0)) return null
+
   return <section aria-label="Reconcile local and remote changes" className="min-w-0 space-y-4 rounded-lg border border-[var(--panel-border)] bg-[var(--panel)] p-4 sm:p-5" aria-busy={loading || !!operation}>
     <UnsavedChangesGuard when={dirty} />
     <div className="flex flex-wrap items-center justify-between gap-3">

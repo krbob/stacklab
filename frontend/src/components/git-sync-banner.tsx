@@ -12,7 +12,11 @@ export function GitSyncBanner() {
       </p>
       {incoming && <p className="wrap-anywhere text-xs text-[var(--muted)]">{incoming.branch} · {incoming.local_changes ?? 0} uncommitted files · Last checked {new Date(incoming.checked_at).toLocaleString()}{checking ? ' · Checking again…' : ''}</p>}
       {error && <p className="wrap-anywhere text-xs text-[var(--muted)]">{error}</p>}
-      {behind > 0 && (incoming?.local_changes ?? 0) > 0 && <p className="text-xs text-[var(--muted)]">Preserve local edits with Commit in Changes, then reconcile them with the remote version.</p>}
+      {behind > 0 && (incoming?.local_changes ?? 0) > 0 && <p className="text-xs text-[var(--muted)]">{incoming?.can_pull
+        ? 'Unrelated local files and edits will be preserved when downloading.'
+        : ahead > 0
+          ? 'Preserve local edits before reconciliation. Changes lists config/ and stacks/; resolve other paths on the host.'
+          : 'Review the download blocker in Remote updates. Changes lists only config/ and stacks/.'}</p>}
     </div>
     <div className="flex flex-wrap gap-3">
       <button disabled={checking} onClick={() => { void refresh() }} className="text-[var(--accent)] hover:underline disabled:opacity-40">Check remote</button>

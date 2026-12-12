@@ -21,9 +21,10 @@ Git fast-forward updates the whole checkout. They do not become editable through
 the managed file workspace.
 
 Downloading requires review of the exact local and upstream commits. It never
-merges divergent histories, stashes local edits or resets the checkout. Tracked
-and untracked local changes, an unfinished Git operation, and stale reviews
-block the operation. Ignored files must not be silently overwritten. Checkouts
+merges divergent histories, stashes local edits or resets the checkout. Unrelated
+tracked, staged and untracked local changes are preserved. Local changes that
+overlap incoming paths, untracked or ignored file collisions, an unfinished Git
+operation, and stale reviews block the operation. Checkouts
 with hidden-index flags (`assume-unchanged` / `skip-worktree`) or submodules
 require an external update or resolution of those flags. Git hooks
 and submodule recursion are disabled for this flow. Concurrent external Git
@@ -52,6 +53,15 @@ against concurrent host/stack operations. A private receipt is written before
 checkout and reconciled against Git HEAD, so a disconnected request does not
 erase the apply guidance. Raw transport errors and credential URLs are never
 returned or logged.
+
+Before enabling download, Stacklab checks overlapping local paths and existing
+untracked files at incoming paths, including ignored files and obstructing parent
+files. A native `read-tree --dry-run -m -u` then checks the two-tree checkout
+without changing the index or working files. The same checks run again on
+approval; the final merge retains Git's protection against late collisions.
+`checkout_conflict` explains a rejected checkout. A nonzero uncommitted-file
+count alone does not disable download. Changes still lists only `config/` and
+`stacks/`; conflicting paths outside those roots require resolution on the host.
 
 Regression coverage must use a real bare remote and a second clone: preview
 without writes, exact reviewed download, changed review, dirty files outside

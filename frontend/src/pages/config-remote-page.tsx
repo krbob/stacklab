@@ -20,6 +20,7 @@ const explanations: Record<string, string> = {
   up_to_date: 'No incoming commits. The checkout already contains the fetched version.',
   diverged: 'Local and remote commits have diverged. Prepare a reconciliation draft below. Existing commits will be preserved.',
   local_changes: 'There are local edits or untracked files in this repository. Commit or resolve them before downloading. This includes files outside config/ and stacks/.',
+  checkout_conflict: 'Git cannot safely update one or more incoming paths. Check these paths for local changes, existing files or Git locks. Changes lists only config/ and stacks/; resolve other paths on the host.',
   operation_in_progress: 'Finish the current Git operation on the host, then check again.',
   submodules: 'This checkout contains submodules. Update it outside Stacklab to manage their revisions explicitly.',
   index_flags: 'This checkout hides tracked changes with skip-worktree or assume-unchanged flags. Resolve these flags on the host before downloading.',
@@ -134,6 +135,7 @@ export function ConfigRemotePage() {
           {incoming.branch && <p className="wrap-anywhere text-sm text-[var(--muted)]">{incoming.branch}{incoming.upstream_name && ` ← ${incoming.upstream_name}`} · Checked {new Date(incoming.checked_at).toLocaleString()}</p>}
           {incoming.behind_count > 0 && <p className="text-sm">{incoming.behind_count} incoming {incoming.behind_count === 1 ? 'commit' : 'commits'} · {incoming.files.length} changed files{incoming.ahead_count > 0 && ` · ${incoming.ahead_count} local commits`}</p>}
           {blocked && <p className="text-sm text-[var(--muted)]">{explanations[blocked] ?? blocked}</p>}
+          {incoming.can_pull && (incoming.local_changes ?? 0) > 0 && <p className="text-sm text-[var(--muted)]">{incoming.local_changes} uncommitted files in this repository. Unrelated local files and edits will be preserved when downloading.</p>}
           {incoming.files.length > 0 && <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(15rem,1fr)_minmax(0,2fr)]">
             <div className="min-w-0 space-y-1" aria-label="Incoming files">
               {incoming.files.map((file) => <button key={file.path} className={`${button} flex w-full flex-col items-start gap-1 text-left ${selectedPath === file.path ? 'bg-[rgba(245,165,36,0.12)]' : ''}`} disabled={busy} onClick={() => { void openDiff(file.path) }}>

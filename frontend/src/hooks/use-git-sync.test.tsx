@@ -41,7 +41,14 @@ describe('automatic Git checks', () => {
     vi.mocked(checkGitIncoming).mockResolvedValue({ ...current, behind_count: 1, local_changes: 2 })
     fireEvent.click(screen.getByRole('button', { name: 'Check remote' }))
     await screen.findByText(/1 incoming commit — review before editing/)
-    expect(screen.getByText(/Preserve local edits with Commit/)).toBeInTheDocument()
+    expect(screen.getByText(/Review the download blocker in Remote updates/)).toBeInTheDocument()
+  })
+
+  it('does not ask for a commit when unrelated local changes allow downloading', async () => {
+    vi.mocked(checkGitIncoming).mockResolvedValue({ ...current, can_pull: true, behind_count: 1, local_changes: 491 })
+    render(<MemoryRouter><GitSyncBanner /></MemoryRouter>)
+    expect(await screen.findByText('Unrelated local files and edits will be preserved when downloading.')).toBeInTheDocument()
+    expect(screen.queryByText(/Preserve local edits before reconciliation/)).not.toBeInTheDocument()
   })
 
   it('does not restore a previous session cache after logout', async () => {

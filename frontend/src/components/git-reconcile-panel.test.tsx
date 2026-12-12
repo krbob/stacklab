@@ -28,6 +28,19 @@ describe('reconciliation UI', () => {
     onApplied.mockResolvedValue(undefined)
   })
 
+  it('does not request a reconciliation or commit for a fast-forward download', async () => {
+    vi.mocked(api.getGitReconcile).mockResolvedValue({ draft: null })
+    render(<MemoryRouter><GitReconcilePanel incoming={{ ...incoming, ahead_count: 0, can_pull: true, local_changes: 491 }} disabled={false} onApplied={onApplied} /></MemoryRouter>)
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Reconcile local and remote changes' })).not.toBeInTheDocument())
+    expect(api.prepareGitReconcile).not.toHaveBeenCalled()
+  })
+
+  it('keeps an existing draft accessible even when the branch no longer diverges', async () => {
+    render(<MemoryRouter><GitReconcilePanel incoming={{ ...incoming, ahead_count: 0, can_pull: true }} disabled={false} onApplied={onApplied} /></MemoryRouter>)
+    expect(await screen.findByRole('button', { name: 'Discard draft' })).toBeEnabled()
+    expect(screen.getByRole('region', { name: 'Reconcile local and remote changes' })).toBeInTheDocument()
+  })
+
   it('resumes a draft, saves an edited result privately, then applies only after review', async () => {
     page()
     fireEvent.click(await screen.findByRole('button', { name: /config\/demo\/app.conf/ }))
