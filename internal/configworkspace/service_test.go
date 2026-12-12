@@ -367,6 +367,55 @@ func TestServiceRepairPermissionsUsesRepairerAndReturnsCapability(t *testing.T) 
 	}
 }
 
+func TestServiceRepairBlockedDirectory(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("permission test requires non-root user")
+	}
+	service, root := newTestService(t)
+	directory := filepath.Join(root, "demo")
+	file := filepath.Join(directory, "secret.conf")
+	mustWriteFile(t, file, "token=secret\n")
+	if err := os.Chmod(file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(directory, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(directory, 0o755) })
+	service.repairer = fakePermissionRepairer{
+		capability: workspacerepair.Capability{Supported: true, Recursive: true},
+		repair: func(ctx context.Context, target string, recursive bool) (workspacerepair.Result, error) {
+			if recursive || filepath.Base(target) != "demo" {
+				t.Fatalf("unexpected repair target=%s recursive=%v", target, recursive)
+			}
+			return workspacerepair.Result{ChangedItems: 1}, os.Chmod(target, 0o700)
+		},
+	}
+	if _, err := service.Tree(context.Background(), "demo"); !errors.Is(err, ErrPermissionDenied) {
+		t.Fatalf("Tree(blocked directory) error = %v", err)
+	}
+	if capability := service.RepairCapability(context.Background(), "demo"); !capability.Supported {
+		t.Fatalf("blocked directory should be repairable: %#v", capability)
+	}
+	for _, path := range []string{"", ".", "../outside", "demo/secret.conf"} {
+		if capability := service.RepairCapability(context.Background(), path); capability.Supported || capability.Reason == nil {
+			t.Fatalf("unsafe or inaccessible path %q should not offer repair: %#v", path, capability)
+		}
+	}
+	if _, err := service.RepairPermissions(context.Background(), RepairPermissionsRequest{Path: "demo"}); err != nil {
+		t.Fatal(err)
+	}
+	listing, err := service.Tree(context.Background(), "demo")
+	if err != nil || len(listing.Items) != 1 {
+		t.Fatalf("Tree after repair = %#v, %v", listing, err)
+	}
+	info, err := os.Stat(file)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("repair changed child permissions: %v, %v", info, err)
+	}
+}
+
 func TestNewServiceWithRepairerUsesProvidedRepairer(t *testing.T) {
 	t.Parallel()
 

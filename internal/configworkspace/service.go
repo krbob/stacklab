@@ -414,6 +414,19 @@ func configDeleteError(err error) error {
 	}
 }
 
+func (s *Service) RepairCapability(ctx context.Context, currentPath string) workspacerepair.Capability {
+	normalized, err := normalizeRequiredRepairPath(currentPath)
+	if err != nil {
+		reason := "Ask the host administrator to restore access to the managed config root for the Stacklab service account."
+		return workspacerepair.Capability{Reason: &reason}
+	}
+	if _, err := s.resolveExistingPath(normalized); err != nil {
+		reason := "Open the parent directory and repair its access first, or ask the host administrator to restore access for the Stacklab service account."
+		return workspacerepair.Capability{Reason: &reason}
+	}
+	return s.repairer.Capability(ctx)
+}
+
 func (s *Service) RepairPermissions(ctx context.Context, request RepairPermissionsRequest) (RepairPermissionsResponse, error) {
 	normalized, err := normalizeRequiredRepairPath(request.Path)
 	if err != nil {

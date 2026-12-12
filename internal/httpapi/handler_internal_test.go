@@ -175,6 +175,10 @@ func (f *fakeConfigWorkspaceReader) Tree(ctx context.Context, currentPath string
 	return configworkspace.TreeResponse{}, nil
 }
 
+func (f *fakeConfigWorkspaceReader) RepairCapability(ctx context.Context, currentPath string) workspacerepair.Capability {
+	return f.repairResponse.RepairCapability
+}
+
 func (f *fakeConfigWorkspaceReader) File(ctx context.Context, filePath string) (configworkspace.FileResponse, error) {
 	return configworkspace.FileResponse{}, f.fileError
 }
