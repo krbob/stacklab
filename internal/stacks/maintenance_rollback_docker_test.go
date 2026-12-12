@@ -15,21 +15,42 @@ import (
 	"time"
 
 	"stacklab/internal/config"
+	"stacklab/internal/store"
 )
 
 // STACKLAB_DOCKER_ROLLBACK_TEST=1 go test -run TestDockerMaintenanceImageRollback ./internal/stacks
 // The opt-in test uses only local scratch images and a unique Compose project.
 func TestDockerMaintenanceImageRollback(t *testing.T) {
-	testDockerMaintenanceRollback(t, false)
+	testDockerMaintenanceRollback(t, false, false)
 }
 
 func TestDockerMaintenanceImagesAndDataRollback(t *testing.T) {
-	testDockerMaintenanceRollback(t, true)
+	testDockerMaintenanceRollback(t, true, false)
 }
 
-func testDockerMaintenanceRollback(t *testing.T, restoreData bool) {
+func TestDockerMaintenanceComposeMigration(t *testing.T) {
+	testDockerMaintenanceRollback(t, false, true)
+}
+
+func testDockerMaintenanceRollback(t *testing.T, restoreData, migration bool) {
 	if os.Getenv("STACKLAB_DOCKER_ROLLBACK_TEST") != "1" {
 		t.Skip("set STACKLAB_DOCKER_ROLLBACK_TEST=1 to use a local Docker daemon")
+	}
+	var plugin string
+	if migration {
+		old, newer := os.Getenv("STACKLAB_COMPOSE_OLD"), os.Getenv("STACKLAB_COMPOSE_NEW")
+		if old == "" || newer == "" {
+			t.Skip("set STACKLAB_COMPOSE_OLD and STACKLAB_COMPOSE_NEW to absolute plugin paths")
+		}
+		configDir := t.TempDir()
+		plugin = filepath.Join(configDir, "cli-plugins", "docker-compose")
+		if err := os.MkdirAll(filepath.Dir(plugin), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(old, plugin); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("DOCKER_CONFIG", configDir)
 	}
 	contextName := os.Getenv("DOCKER_CONTEXT")
 	if contextName == "" {
@@ -152,7 +173,7 @@ func main(){
       interval: 1s
       timeout: 1s
       retries: 1
-    volumes: ["data:/state"]
+    volumes: ["data:/state", "./bind:/bind"]
 volumes:
   data: {}
 `, tag)
@@ -170,6 +191,62 @@ volumes:
 	id := runCompose("ps", "-q", "app")
 	docker("exec", id, "/probe", "mark", stackID)
 	reader := NewServiceReader(config.Config{RootDir: root, DataDir: dataDir}, nil)
+	db, err := store.Open(filepath.Join(dataDir, "stacklab.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	reader.AttachStore(db)
+	assertReceipt := func(stage string) {
+		t.Helper()
+		b, _, err := reader.CaptureMaintenanceHealth(t.Context(), stackID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolved, err := reader.maintenanceHealthConfig(t.Context(), stackID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		source, models, err := reader.maintenanceConfigurationDigests(stackID, resolved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		receipt, _, err := reader.loadMaintenanceConfiguration(t.Context(), stackID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, observed := receipt.Services["app"], b.before["app"]
+		if saved.Source != source || saved.Model != models["app"] || saved.Runtime != observed.runtimeFingerprint || saved.Containers != observed.containerIDs {
+			t.Fatalf("%s: receipt differs: source=%t model=%t runtime=%t containers=%t", stage, saved.Source == source, saved.Model == models["app"], saved.Runtime == observed.runtimeFingerprint, saved.Containers == observed.containerIDs)
+		}
+	}
+	if names, err := reader.RecordMaintenanceConfiguration(t.Context(), stackID, nil); err != nil || !slices.Equal(names, []string{"app"}) {
+		t.Fatalf("record configuration: %v, %v", names, err)
+	}
+	if migration {
+		if err := os.Remove(plugin); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(os.Getenv("STACKLAB_COMPOSE_NEW"), plugin); err != nil {
+			t.Fatal(err)
+		}
+		b, _, err := reader.CaptureMaintenanceHealth(t.Context(), stackID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resolved, err := reader.maintenanceHealthConfig(t.Context(), stackID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hashes, _, err := reader.rollbackConfigHashes(t.Context(), b, resolved)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if hashes["app"] == b.before["app"].configHash {
+			t.Fatal("fixture did not reproduce a cross-version Compose hash mismatch")
+		}
+	}
+	assertReceipt("after Compose selection")
 	assertDrift := func(file, newText, original string) {
 		t.Helper()
 		write(file, newText)
@@ -197,6 +274,18 @@ volumes:
 	assertDrift("compose.yaml", strings.Replace(yaml, "    pull_policy: never", "    command: [unexpected]\n    pull_policy: never", 1), yaml)
 	assertDrift("compose.yaml", strings.Replace(yaml, "data:/state", "data:/other", 1), yaml)
 	assertDrift("compose.yaml", strings.Replace(yaml, "  data: {}", "  data: {name: "+stackID+"-unused}", 1), yaml)
+	// docker update does not change Compose's config-hash label. The receipt
+	// must still reject runtime drift, and a bootstrap must not bless it again.
+	docker("update", "--restart", "always", id)
+	eligibility, err := reader.ReviewMaintenanceRollbackEligibility(t.Context(), stackID, nil)
+	if err != nil || eligibility["app"].Eligible {
+		t.Fatalf("accepted runtime drift: %v", err)
+	}
+	if recorded, err := reader.RecordMaintenanceConfiguration(t.Context(), stackID, nil); err != nil || len(recorded) != 0 {
+		t.Fatalf("blessed runtime drift: %v %v", recorded, err)
+	}
+	docker("update", "--restart", "no", id)
+	assertReceipt("after restoring restart policy")
 	baseline, _, err := reader.CaptureMaintenanceHealth(t.Context(), stackID, nil)
 	if err != nil {
 		t.Fatal(err)

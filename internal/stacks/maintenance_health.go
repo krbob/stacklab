@@ -55,19 +55,21 @@ type maintenanceHealthTarget struct {
 }
 
 type maintenanceServiceHealth struct {
-	summary         string
-	ready           bool
-	unverified      bool
-	regression      bool
-	imageID         string
-	runningImageIDs []string
-	configHash      string
-	resourceDrift   bool
-	imageRef        string
-	containerCount  int
-	native          int
-	instances       int
-	identity        string
+	runtimeFingerprint string
+	containerIDs       string
+	summary            string
+	ready              bool
+	unverified         bool
+	regression         bool
+	imageID            string
+	runningImageIDs    []string
+	configHash         string
+	resourceDrift      bool
+	imageRef           string
+	containerCount     int
+	native             int
+	instances          int
+	identity           string
 }
 
 func (s *ServiceReader) CaptureMaintenanceHealth(ctx context.Context, stackID string, serviceNames []string) (MaintenanceHealthBaseline, string, error) {
@@ -391,6 +393,7 @@ func assessMaintenanceService(target maintenanceHealthTarget, containers []docke
 		return maintenanceServiceHealth{summary: "skipped (scaled to zero)", ready: true}
 	}
 	health := maintenanceServiceHealth{ready: true, containerCount: len(containers)}
+	health.runtimeFingerprint, health.containerIDs = maintenanceRuntimeFingerprint(containers)
 	if len(containers) > 0 {
 		health.imageID = containers[0].Image
 		health.imageRef = containers[0].Config.Image

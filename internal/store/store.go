@@ -1808,6 +1808,9 @@ func (s *Store) RemoveStackDefinitionState(ctx context.Context, stackID string) 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM stack_deploy_baselines WHERE stack_id = ?`, stackID); err != nil {
 		return fmt.Errorf("delete stack deploy baseline: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM app_settings WHERE key = ?`, "maintenance.configuration."+stackID); err != nil {
+		return fmt.Errorf("delete deployed configuration receipt: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM image_update_warnings WHERE stack_id = ?`, stackID); err != nil {
 		return fmt.Errorf("delete stack image update warnings: %w", err)
 	}

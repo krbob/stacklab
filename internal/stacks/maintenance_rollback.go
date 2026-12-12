@@ -406,6 +406,9 @@ func (s *ServiceReader) rollbackMaintenanceImages(ctx context.Context, r Mainten
 	if restoreData {
 		summary = "Restored the approved pre-update data and original image IDs, then verified readiness for " + strings.Join(changed, ", ") + "."
 	}
+	if _, err := s.recordMaintenanceConfiguration(ctx, r.manifest.Stack, changed, true); err != nil {
+		summary += " Could not refresh deployed configuration evidence; verify recovery eligibility before the next update."
+	}
 	return MaintenanceImageRecovery{Summary: summary, DataRestored: restoreData, restored: restored}, nil
 }
 

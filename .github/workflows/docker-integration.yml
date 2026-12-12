@@ -55,3 +55,22 @@ jobs:
         env:
           STACKLAB_DOCKER_ROLLBACK_TEST: "1"
         run: go test ./internal/stacks -run '^TestDockerMaintenanceImageRollback$' -count=1 -v
+
+      - name: Verify recovery across Compose 2.26 to 5.8 migration
+        env:
+          STACKLAB_DOCKER_ROLLBACK_TEST: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          compat_dir="${RUNNER_TEMP}/compose-compatibility"
+          mkdir -p "${compat_dir}"
+          curl -fsSL --retry 3 https://github.com/docker/compose/releases/download/v2.26.1/docker-compose-linux-x86_64 -o "${compat_dir}/old"
+          curl -fsSL --retry 3 https://github.com/docker/compose/releases/download/v5.8.1/docker-compose-linux-x86_64 -o "${compat_dir}/new"
+          (
+            cd "${compat_dir}"
+            echo '2f61856d1b8c9de29ffdaedaa1c6d0a5fc5c79da45068f1f4310feed8d3a3f61  old' | sha256sum -c -
+            echo 'cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359  new' | sha256sum -c -
+            chmod 0755 old new
+          )
+          STACKLAB_COMPOSE_OLD="${compat_dir}/old" STACKLAB_COMPOSE_NEW="${compat_dir}/new" \
+            go test ./internal/stacks -run '^TestDockerMaintenanceComposeMigration$' -count=3 -v
