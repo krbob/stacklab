@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -58,6 +60,22 @@ var monitoringDescriptions = map[string]string{
 	"StacklabHostMemoryStalls":            "Sustained memory pressure",
 	"StacklabHostIOStalls":                "Sustained I/O pressure",
 	"StacklabHostNetworkErrors":           "Repeated network errors",
+}
+
+// Only expose a short, plain mountpoint from filesystem rules. Other labels
+// and free-form annotations stay out of notification text.
+var plainMountpoint = regexp.MustCompile(`^/[-\p{L}\p{N}._/ ]*$`)
+
+func monitoringSubject(description, host string, labels map[string]string) string {
+	subject := description + " on " + host
+	switch labels["alertname"] {
+	case "StacklabHostFilesystemSpaceLow", "StacklabHostFilesystemSpaceCritical", "StacklabHostInodesLow":
+		mount := labels["mountpoint"]
+		if len(mount) <= 128 && plainMountpoint.MatchString(mount) && path.Clean(mount) == mount {
+			subject += " (" + mount + ")"
+		}
+	}
+	return subject
 }
 
 func (s *Service) IngestMonitoring(ctx context.Context, token string, body []byte) error {
@@ -126,10 +144,11 @@ func (s *Service) IngestMonitoring(ctx context.Context, token string, body []byt
 			severity = "warning"
 		}
 		occurred := alert.StartsAt
-		summary := description + " on " + host + ". Open monitoring diagnostics."
+		subject := monitoringSubject(description, host, alert.Labels)
+		summary := subject + ". Open monitoring diagnostics."
 		if alert.Status == "resolved" {
 			occurred = alert.EndsAt
-			summary = "Monitoring rule stopped firing: " + description + " on " + host + ". Check current evidence before treating the resource as healthy."
+			summary = "Monitoring rule stopped firing: " + subject + ". Check current evidence before treating the resource as healthy."
 			severity = "info"
 		}
 		// Age describes the observation, not the webhook receipt. An ongoing fault

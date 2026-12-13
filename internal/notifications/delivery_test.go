@@ -266,6 +266,26 @@ func TestQuietHoursAcrossDSTAndCriticalBypass(t *testing.T) {
 	}
 }
 
+func TestMonitoringSubjectMountpoint(t *testing.T) {
+	const low = "StacklabHostFilesystemSpaceLow"
+	for _, tc := range []struct{ rule, mount, want string }{
+		{low, "/mnt/storage", "Low filesystem space on lab (/mnt/storage)"},
+		{"StacklabHostFilesystemSpaceCritical", "/", "Critically low filesystem space on lab (/)"},
+		{"StacklabHostInodesLow", "/mnt/Dane Łódź", "Low available filesystem inodes on lab (/mnt/Dane Łódź)"},
+		{"StacklabNVMeHealthCritical", "/mnt/storage", "NVMe health reports a critical warning on lab"},
+		{low, "", "Low filesystem space on lab"},
+		{low, "relative", "Low filesystem space on lab"},
+		{low, "/mnt/../data", "Low filesystem space on lab"},
+		{low, "/mnt/data\nforged", "Low filesystem space on lab"},
+		{low, "/" + strings.Repeat("x", 128), "Low filesystem space on lab"},
+	} {
+		labels := map[string]string{"alertname": tc.rule, "mountpoint": tc.mount}
+		if got := monitoringSubject(monitoringDescriptions[tc.rule], "lab", labels); got != tc.want {
+			t.Errorf("%s mountpoint %q: got %q, want %q", tc.rule, tc.mount, got, tc.want)
+		}
+	}
+}
+
 func TestMonitoringAuthenticatedDeduplicatedAndSafe(t *testing.T) {
 	s, db, _, _ := durableFixture(t)
 	enableTestChannels(t, s)
@@ -282,7 +302,15 @@ func TestMonitoringAuthenticatedDeduplicatedAndSafe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	alert := map[string]any{"status": "firing", "labels": map[string]string{"host": "lab", "stacklab_monitoring": "true", "alertname": "StacklabNVMeHealthCritical", "severity": "critical"}, "annotations": map[string]string{"summary": "SECRET in annotation"}, "startsAt": s.now().Add(-time.Minute), "endsAt": time.Time{}}
+	alert := map[string]any{
+		"status": "firing",
+		"labels": map[string]string{
+			"host": "lab", "stacklab_monitoring": "true", "alertname": "StacklabHostFilesystemSpaceLow",
+			"severity": "warning", "mountpoint": "/mnt/storage", "device": "SECRET device",
+		},
+		"annotations": map[string]string{"summary": "SECRET in annotation"},
+		"startsAt":    s.now().Add(-time.Minute), "endsAt": time.Time{},
+	}
 	body, _ := json.Marshal(map[string]any{"version": "4", "alerts": []any{alert}})
 	if err = s.IngestMonitoring(context.Background(), "wrong", body); !errors.Is(err, ErrMonitoringUnauthorized) {
 		t.Fatal("unauthorized ingress accepted")
@@ -298,11 +326,16 @@ func TestMonitoringAuthenticatedDeduplicatedAndSafe(t *testing.T) {
 	}
 	for _, d := range items {
 		if strings.Contains(d.Event.PayloadJSON, "SECRET") {
-			t.Fatal("untrusted annotations leaked")
+			t.Fatal("untrusted annotations or device label leaked")
 		}
 	}
 	s.sendWebhook = func(context.Context, string, WebhookPayload) error { return nil }
-	s.sendTelegram = func(context.Context, string, string, string) error { return nil }
+	s.sendTelegram = func(_ context.Context, _, _, message string) error {
+		if !strings.HasPrefix(message, "Low filesystem space on lab (/mnt/storage).") {
+			t.Errorf("unexpected Telegram message: %q", message)
+		}
+		return nil
+	}
 	if err = s.DeliverPending(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -318,6 +351,11 @@ func TestMonitoringAuthenticatedDeduplicatedAndSafe(t *testing.T) {
 	items, err = db.ListNotificationDeliveries(context.Background(), store.NotificationDeliveryQuery{Limit: 50})
 	if err != nil || len(items) != 4 {
 		t.Fatalf("lifecycle or late firing duplicated: %d %v", len(items), err)
+	}
+	for _, d := range items {
+		if !strings.Contains(d.Event.Summary, "Low filesystem space on lab (/mnt/storage).") {
+			t.Errorf("missing mountpoint in %s summary: %q", d.Event.Transition, d.Event.Summary)
+		}
 	}
 }
 
