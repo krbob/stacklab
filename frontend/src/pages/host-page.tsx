@@ -26,7 +26,11 @@ export function HostPage() {
   return (
     <div className="flex flex-col gap-4">
       <section className="rounded-lg border border-[var(--panel-border)] bg-[var(--panel)] p-5 shadow-[var(--shadow)]">
-        <PageHeader kicker="System" title="Host" />
+        <PageHeader kicker="System" title="Host" actions={
+          <a href="/host/hosts" className="rounded-md border border-[var(--panel-border)] px-3 py-2 text-sm hover:text-[var(--accent)]">
+            Manage /etc/hosts
+          </a>
+        } />
       </section>
 
       <SystemHealthCenter />

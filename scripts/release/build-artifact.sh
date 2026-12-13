@@ -74,6 +74,9 @@ echo "Building backend binary for ${platform}..."
       ./cmd/stacklab-self-update-helper
 
   GOOS="${goos}" GOARCH="${goarch}" CGO_ENABLED=0 \
+    go build -ldflags "-s -w" -o "${stage_dir}/bin/stacklab-hosts-helper" ./cmd/stacklab-hosts-helper
+
+  GOOS="${goos}" GOARCH="${goarch}" CGO_ENABLED=0 \
     go build -ldflags "-s -w" -o "${stage_dir}/bin/stacklab-backup-helper" ./cmd/stacklab-backup-helper
 )
 
@@ -94,7 +97,9 @@ cp "${repo_root}/packaging/systemd/stacklab.env.example" "${stage_dir}/systemd/s
 cp "${repo_root}/packaging/systemd/stacklab-docker-admin.sudoers.example" "${stage_dir}/systemd/stacklab-docker-admin.sudoers.example"
 cp "${repo_root}/packaging/systemd/stacklab-workspace-admin.sudoers.example" "${stage_dir}/systemd/stacklab-workspace-admin.sudoers.example"
 cp "${repo_root}/packaging/systemd/stacklab-self-update.sudoers.example" "${stage_dir}/systemd/stacklab-self-update.sudoers.example"
+cp "${repo_root}/packaging/systemd/stacklab-hosts.sudoers.example" "${stage_dir}/systemd/stacklab-hosts.sudoers.example"
 cp "${repo_root}/packaging/systemd/stacklab-backup.sudoers.example" "${stage_dir}/systemd/stacklab-backup.sudoers.example"
+perl -0pi -e "s|/usr/lib/stacklab/bin/stacklab-hosts-helper|/opt/stacklab/app/current/bin/stacklab-hosts-helper|g" "${stage_dir}/systemd/stacklab-hosts.sudoers.example"
 perl -0pi -e "s|/usr/lib/stacklab/bin/stacklab-backup-helper|/opt/stacklab/app/current/bin/stacklab-backup-helper|g" "${stage_dir}/systemd/stacklab-backup.sudoers.example"
 cp "${repo_root}/scripts/release/upgrade.sh" "${stage_dir}/host-tools/upgrade.sh"
 chmod +x "${stage_dir}/host-tools/upgrade.sh"
@@ -118,7 +123,7 @@ printf '%s\n' "${platform}" > "${stage_dir}/metadata/platform.txt"
 (
   cd "${output_dir}"
   tar_cmd=(tar)
-  if tar --help 2>/dev/null | grep -q -- '--no-mac-metadata'; then
+  if grep -q -- '--no-mac-metadata' < <(tar --help 2>/dev/null); then
     tar_cmd+=(--no-mac-metadata)
   fi
   COPYFILE_DISABLE=1 "${tar_cmd[@]}" -czf "${tarball_path}" "${artifact_name}"

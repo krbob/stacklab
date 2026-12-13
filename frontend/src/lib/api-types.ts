@@ -109,6 +109,9 @@ export type UpdatePasswordResponse = APISchemas['UpdatePasswordResponse']
 
 // --- Host observability ---
 
+export type HostsState = APISchemas['HostsState']
+export type HostsRequest = APISchemas['HostsRequest']
+export type HostsPreview = APISchemas['HostsPreview']
 export type HostOverviewResponse = APISchemas['HostOverviewResponse']
 export type HostMetricsResponse = APISchemas['HostMetricsResponse']
 export type HostSettingsResponse = APISchemas['HostSettingsResponse']

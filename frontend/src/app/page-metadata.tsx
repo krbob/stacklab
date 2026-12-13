@@ -10,6 +10,7 @@ const globalScreenTitles: Record<string, string> = {
   '/stacks': 'Stacks',
   '/stacks/new': 'Create stack',
   '/host': 'Host',
+  '/host/hosts': 'Hosts',
   '/config': 'Config',
   '/config/remote': 'Remote updates',
   '/maintenance': 'Maintenance',

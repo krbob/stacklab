@@ -34,6 +34,7 @@ There is no deeper nesting. Every screen is reachable in at most two clicks from
 |---|---|---|
 | **Stacks** | `/stacks` | Stack list dashboard. Default landing page. |
 | **Host** | `/host` | Host overview, Stacklab version, and Stacklab service logs |
+| **Hosts** | `/host/hosts` | Review, import, apply and restore managed server name mappings |
 | **Config** | `/config` | Managed config workspace, Git changes, commit, and push |
 | **Maintenance** | `/maintenance` | Bulk update, images inventory, and cleanup workflows |
 | **Docker** | `/docker` | Docker daemon status, Engine metadata, and read-only `daemon.json` visibility |

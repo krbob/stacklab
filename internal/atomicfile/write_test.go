@@ -1,6 +1,7 @@
 package atomicfile
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -98,5 +99,35 @@ func assertFile(t *testing.T, path, wantContent string, wantMode os.FileMode) {
 	}
 	if info.Mode().Perm() != wantMode {
 		t.Fatalf("mode(%s) = %04o, want %04o", path, info.Mode().Perm(), wantMode)
+	}
+}
+
+func TestCreateStringNeverReplacesConcurrentCreation(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "hosts")
+	type result struct {
+		value string
+		err   error
+	}
+	done := make(chan result, 2)
+	start := make(chan struct{})
+	for _, value := range []string{"first", "second"} {
+		go func() {
+			<-start
+			done <- result{value, CreateString(path, value, ".staged-*")}
+		}()
+	}
+	close(start)
+	winner, loser := <-done, <-done
+	if winner.err != nil {
+		winner, loser = loser, winner
+	}
+	if winner.err != nil || !errors.Is(loser.err, os.ErrExist) {
+		t.Fatalf("expected one winner and one conflict, got %v and %v", winner.err, loser.err)
+	}
+	assertFile(t, path, winner.value, 0644)
+	if items, err := os.ReadDir(dir); err != nil || len(items) != 1 {
+		t.Fatalf("unexpected files after publication: %v, %v", items, err)
 	}
 }

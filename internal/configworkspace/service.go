@@ -321,7 +321,10 @@ func (s *Service) SaveFile(ctx context.Context, request SaveFileRequest) (SaveFi
 		return SaveFileResponse{}, err
 	}
 
-	targetPath, err := s.resolveSaveTarget(normalized, request.CreateParentDirectories)
+	if request.ExpectAbsent && request.ExpectedModifiedAt != nil {
+		return SaveFileResponse{}, ErrValidation
+	}
+	targetPath, err := s.resolveSaveTarget(normalized, request)
 	if err != nil {
 		return SaveFileResponse{}, err
 	}
@@ -330,7 +333,15 @@ func (s *Service) SaveFile(ctx context.Context, request SaveFileRequest) (SaveFi
 		return SaveFileResponse{}, err
 	}
 
-	if err := writeFileAtomic(targetPath, request.Content); err != nil {
+	if request.ExpectAbsent {
+		err = atomicfile.CreateString(targetPath, request.Content, ".stacklab-config-*")
+		if errors.Is(err, os.ErrExist) {
+			return SaveFileResponse{}, ErrConflict
+		}
+	} else {
+		err = writeFileAtomic(targetPath, request.Content)
+	}
+	if err != nil {
 		return SaveFileResponse{}, fmt.Errorf("write config workspace file: %w", err)
 	}
 
@@ -456,8 +467,11 @@ func (s *Service) RepairPermissions(ctx context.Context, request RepairPermissio
 	}, nil
 }
 
-func (s *Service) resolveSaveTarget(normalizedPath string, createParentDirectories bool) (string, error) {
+func (s *Service) resolveSaveTarget(normalizedPath string, request SaveFileRequest) (string, error) {
 	if existingPath, err := s.resolveExistingPath(normalizedPath); err == nil {
+		if request.ExpectAbsent {
+			return "", ErrConflict
+		}
 		info, statErr := os.Stat(existingPath)
 		if statErr != nil {
 			return "", fmt.Errorf("stat config workspace path: %w", statErr)
@@ -490,13 +504,20 @@ func (s *Service) resolveSaveTarget(normalizedPath string, createParentDirectori
 	parentResolved, err := s.resolveExistingPath(parentPath)
 	switch {
 	case err == nil:
-	case errors.Is(err, ErrNotFound) && createParentDirectories:
-		parentResolved = filepath.Join(s.workspaceRoot, filepath.FromSlash(parentPath))
-		if err := s.ensureWithinRoot(parentResolved); err != nil {
-			return "", err
+	case errors.Is(err, ErrNotFound) && request.CreateParentDirectories:
+		// Create missing parents relative to the workspace even when the
+		// configured root has a symlinked ancestor (e.g. /var on macOS).
+		root, openErr := os.OpenRoot(s.workspaceRoot)
+		if openErr != nil {
+			return "", openErr
 		}
-		if err := os.MkdirAll(parentResolved, 0o755); err != nil {
+		defer root.Close()
+		if err := root.MkdirAll(filepath.FromSlash(parentPath), 0o755); err != nil {
 			return "", fmt.Errorf("create config workspace parent directories: %w", err)
+		}
+		parentResolved, err = s.resolveExistingPath(parentPath)
+		if err != nil {
+			return "", err
 		}
 	case errors.Is(err, ErrNotFound):
 		return "", ErrNotFound

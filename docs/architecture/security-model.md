@@ -325,6 +325,14 @@ Rules:
 
 Current intended helper scope:
 
+- [Hosts file](../ops/install-from-apt.md#managed-hosts-entries) workflow:
+  - keep the main service sandbox intact and allow only the fixed
+    `systemd-run` invocations for `stacklab-hosts-helper status` and `apply`
+  - revalidate the requested block, explicit imports and reviewed file hashes
+    against the helper's own copy of `/etc/hosts` under a lock
+  - allow restore only from the helper's private backup when the active
+    file still matches the recorded result
+  - record the operation and outcome without storing file contents in audit
 - Docker daemon apply workflow:
   - backup `/etc/docker/daemon.json`
   - write the new file

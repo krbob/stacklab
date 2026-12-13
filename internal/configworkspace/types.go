@@ -52,6 +52,8 @@ type FileResponse struct {
 }
 
 type SaveFileRequest struct {
+	// Internal callers may require a new file without changing the public upsert API.
+	ExpectAbsent            bool       `json:"-"`
 	Path                    string     `json:"path"`
 	Content                 string     `json:"content"`
 	CreateParentDirectories bool       `json:"create_parent_directories"`

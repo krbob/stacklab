@@ -101,6 +101,29 @@ func stage(path string, content []byte, pattern string, explicitMode *os.FileMod
 	if err != nil {
 		return "", err
 	}
+	return stageContent(directory, content, pattern, metadata, ownerGroupPolicy)
+}
+
+// CreateString publishes a fully written file in an existing directory.
+// The link operation fails with os.ErrExist if another writer won the race,
+// including when a symlink appeared at the destination during staging.
+func CreateString(path, content, pattern string) error {
+	directory := filepath.Dir(path)
+	staged, err := stageContent(directory, []byte(content), pattern, metadataSnapshot{mode: defaultFileMode}, requireOwnerGroupPreservation)
+	if err != nil {
+		return err
+	}
+	if err := os.Link(staged, path); err != nil {
+		_ = os.Remove(staged)
+		return fmt.Errorf("publish new file: %w", err)
+	}
+	if err := os.Remove(staged); err != nil {
+		return fmt.Errorf("unlink staging file: %w", err)
+	}
+	return SyncDir(directory)
+}
+
+func stageContent(directory string, content []byte, pattern string, metadata metadataSnapshot, ownerGroupPolicy ownerGroupPolicy) (string, error) {
 	tempFile, err := os.CreateTemp(directory, pattern)
 	if err != nil {
 		return "", fmt.Errorf("create temporary file: %w", err)
