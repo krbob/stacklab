@@ -1,0 +1,4 @@
+# The helper accepts JSON on stdin. No caller-supplied paths or unit options.
+Cmnd_Alias STACKLAB_HOSTS = /usr/bin/systemd-run --quiet --wait --collect --pipe --service-type=exec --property=RuntimeMaxSec=15s /usr/lib/stacklab/bin/stacklab-hosts-helper status, \
+    /usr/bin/systemd-run --quiet --wait --collect --pipe --service-type=exec --property=RuntimeMaxSec=15s /usr/lib/stacklab/bin/stacklab-hosts-helper apply
+stacklab ALL=(root) NOPASSWD: STACKLAB_HOSTS

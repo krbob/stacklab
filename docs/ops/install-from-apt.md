@@ -181,6 +181,59 @@ flow instead:
   - keep `NoNewPrivileges=false` in `stacklab.service`
   - keep `ProtectSystem=full`; the self-update helper is launched through a transient `systemd-run` unit so `dpkg` can update `/etc` and `/usr` without relaxing the main Stacklab service sandbox
 
+## Managed hosts entries
+
+Open **Host → Manage /etc/hosts** to inspect the server file and preview changes.
+Writing is opt-in. Anyone with administrative access to Stacklab can redirect
+host name resolution once this is enabled. Keep the helper and its parent
+directories under root control. Review the packaged rule, then install it.
+
+```bash
+rule=/usr/share/stacklab/examples/stacklab-hosts.sudoers.example
+sudo visudo -cf "$rule"
+sudo install -o root -g root -m 0440 "$rule" /etc/sudoers.d/stacklab-hosts
+```
+
+Set the following in `/etc/stacklab/stacklab.env` and restart the service with
+`sudo systemctl restart stacklab`.
+
+```dotenv
+STACKLAB_HOSTS_HELPER_PATH=/usr/lib/stacklab/bin/stacklab-hosts-helper
+```
+
+For a tarball installation use the matching `systemd/stacklab-hosts.sudoers.example`
+from the release and the helper under `/opt/stacklab/app/current/bin/`.
+Keep `ProtectSystem=full` on the main service. The fixed sudo commands start
+short-lived systemd services for status and apply. The host file must be a
+regular file that allows atomic replacement.
+
+### Moving an existing entry
+
+1. Under **Current /etc/hosts**, select the existing line, for example the
+   address and aliases used by an S3 endpoint. Check whether another tool
+   such as cloud-init owns that line before moving it.
+2. Select **Preview changes**. Verify that the line moves into the block
+   between `# BEGIN STACKLAB` and `# END STACKLAB` and retains its aliases
+   and inline comment. Unselected lines outside the block stay in place.
+3. Choose **Save and apply**. The source is `$STACKLAB_ROOT/config/host/hosts`.
+   It contains the managed lines without markers. Use the Config page to
+   review and commit this file if appropriate. Git changes require explicit
+   review and activation on the Hosts page.
+
+Both files must be UTF-8 text up to 256 KiB. Each managed name or alias must
+be unique, even across address families. Localhost names are reserved.
+Only valid unicast mappings outside the block are offered for import.
+An empty draft removes the block. The source is saved first. If activation
+fails, reload both files, resolve the reported problem and preview again.
+For a failed import, reselect the same line to finish moving it.
+
+Use **Preview previous version** to restore the previous server file and
+synchronize the source with its managed section. The helper keeps one private
+backup in `/var/lib/stacklab-hosts/previous.json`. Restore is available only
+while the active file matches the last applied version. A restore also
+backs up the version it replaces. If the file changed externally, reconcile
+it manually before applying any more changes.
+
 ## Repository Retention
 
 The APT repository is an install and update channel, not the long-term release

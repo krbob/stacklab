@@ -41,6 +41,9 @@ import type {
   GitWorkspaceStatusResponse,
   HealthResponse,
   LivenessResponse,
+  HostsState,
+  HostsPreview,
+  HostsRequest,
   HostMetricsResponse,
   HostOverviewResponse,
   HostSettingsResponse,
@@ -274,6 +277,18 @@ export function updateHostSettings(requestBody: HostSettingsUpdateRequest): Prom
     method: 'PUT',
     body: JSON.stringify(requestBody),
   })
+}
+
+export function getHosts(signal?: AbortSignal): Promise<HostsState> {
+  return request('/api/host/hosts', { signal })
+}
+
+export function previewHosts(body: HostsRequest): Promise<HostsPreview> {
+  return request('/api/host/hosts/preview', { method: 'POST', body: JSON.stringify(body) })
+}
+
+export function applyHosts(body: HostsRequest & { target: string }): Promise<HostsPreview> {
+  return request('/api/host/hosts/apply', { method: 'POST', body: JSON.stringify(body) })
 }
 
 export function getHostOverview(): Promise<HostOverviewResponse> {

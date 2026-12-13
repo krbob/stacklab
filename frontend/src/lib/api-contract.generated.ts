@@ -215,6 +215,15 @@ export interface paths {
     /** @deprecated */
     get: operations["getHealth"];
   };
+  "/host/hosts": {
+    get: operations["getHosts"];
+  };
+  "/host/hosts/apply": {
+    post: operations["applyHosts"];
+  };
+  "/host/hosts/preview": {
+    post: operations["previewHosts"];
+  };
   "/host/metrics": {
     get: operations["getHostMetrics"];
   };
@@ -1873,6 +1882,30 @@ export interface components {
       public_ip_lookup_enabled: boolean;
     };
     HostSettingsResponse: components["schemas"]["HostSettingsRequest"];
+    HostsPreview: {
+      content: string;
+      current: string;
+      target: string;
+    };
+    HostsRequest: {
+      content: string;
+      move: number[];
+      restore: boolean;
+      revision: string;
+      /** @description Exact target hash from preview, required on apply. */
+      target?: string;
+    };
+    HostsState: {
+      can_restore: boolean;
+      content: string;
+      current: string;
+      exists: boolean;
+      managed: string;
+      /** @description One-based line numbers eligible for explicit import. */
+      movable: number[];
+      revision: string;
+      writable: boolean;
+    };
     HostSwap: {
       /** Format: int64 */
       available_bytes: number;
@@ -4901,6 +4934,65 @@ export interface operations {
           "application/json": components["schemas"]["HealthResponse"];
         };
       };
+    };
+  };
+  getHosts: {
+    responses: {
+      /** @description Current host mappings, managed configuration and write capability. */
+      200: {
+        content: {
+          "application/json": components["schemas"]["HostsState"];
+        };
+      };
+      400: components["responses"]["ErrorValidationFailed"];
+      401: components["responses"]["ErrorUnauthorized"];
+      500: components["responses"]["ErrorInternal"];
+    };
+  };
+  applyHosts: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["HostsRequest"];
+      };
+    };
+    responses: {
+      /** @description Configuration saved and activated after revision and target checks. */
+      200: {
+        content: {
+          "application/json": components["schemas"]["HostsPreview"];
+        };
+      };
+      400: components["responses"]["ErrorValidationFailed"];
+      401: components["responses"]["ErrorUnauthorized"];
+      /** @description Cross-origin request rejected. */
+      403: {
+        content: never;
+      };
+      409: components["responses"]["ErrorConflict"];
+      500: components["responses"]["ErrorInternal"];
+    };
+  };
+  previewHosts: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["HostsRequest"];
+      };
+    };
+    responses: {
+      /** @description Validated contents of both files after the proposed change. */
+      200: {
+        content: {
+          "application/json": components["schemas"]["HostsPreview"];
+        };
+      };
+      400: components["responses"]["ErrorValidationFailed"];
+      401: components["responses"]["ErrorUnauthorized"];
+      /** @description Cross-origin request rejected. */
+      403: {
+        content: never;
+      };
+      409: components["responses"]["ErrorConflict"];
+      500: components["responses"]["ErrorInternal"];
     };
   };
   getHostMetrics: {

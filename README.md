@@ -21,8 +21,9 @@ maintenance without taking ownership of the stack model.
 - **Backup and recovery** — native restic/rclone copies, explicit service-data
   selection, schedules, retention, repository checks and reviewed restores.
 - **Host operations** — inspect host health and Stacklab service logs, manage a
-  constrained set of Docker daemon settings and registry credentials, and
-  update APT-managed installations.
+  constrained set of Docker daemon settings and registry credentials,
+  [manage host mappings](docs/ops/install-from-apt.md#managed-hosts-entries),
+  and update APT-managed installations.
 - **Operational guardrails** — authentication, session revocation, per-stack
   locking, audit history, explicit destructive-action review, and webhook or
   Telegram notifications.

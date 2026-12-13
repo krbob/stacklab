@@ -21,6 +21,7 @@ import (
 	"stacklab/internal/dockerregistryauth"
 	"stacklab/internal/gitworkspace"
 	"stacklab/internal/hostinfo"
+	"stacklab/internal/hosts"
 	"stacklab/internal/imageupdates"
 	"stacklab/internal/jobs"
 	"stacklab/internal/limitedio"
@@ -63,6 +64,7 @@ type Handler struct {
 	removalRepair    removalAccessRepairer
 	stackReader      *stacks.ServiceReader
 	imageUpdates     *imageupdates.Service
+	hosts            *hosts.Service
 	hostInfo         HostInfoReader
 	dockerAdmin      DockerAdminReader
 	dockerRegistry   DockerRegistryReader
@@ -227,6 +229,7 @@ func NewHandler(cfg config.Config, logger *slog.Logger, dependencies Dependencie
 		terminals:       dependencies.Terminals,
 		stackReader:     dependencies.StackReader,
 		imageUpdates:    dependencies.ImageUpdates,
+		hosts:           hosts.New(dependencies.ConfigFiles, cfg.HostsHelperPath),
 		hostInfo:        dependencies.HostInfo,
 		dockerAdmin:     dependencies.DockerAdmin,
 		dockerRegistry:  dependencies.DockerRegistry,

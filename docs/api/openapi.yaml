@@ -630,6 +630,77 @@ paths:
                 $ref: '#/components/schemas/ServiceMetricsResponse'
         '401':
           $ref: '#/components/responses/ErrorUnauthorized'
+  /host/hosts:
+    get:
+      tags: [Host]
+      operationId: getHosts
+      responses:
+        '200':
+          description: Current host mappings, managed configuration and write capability.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HostsState'
+        '400':
+          $ref: '#/components/responses/ErrorValidationFailed'
+        '401':
+          $ref: '#/components/responses/ErrorUnauthorized'
+        '500':
+          $ref: '#/components/responses/ErrorInternal'
+  /host/hosts/preview:
+    post:
+      tags: [Host]
+      operationId: previewHosts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HostsRequest'
+      responses:
+        '200':
+          description: Validated contents of both files after the proposed change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HostsPreview'
+        '400':
+          $ref: '#/components/responses/ErrorValidationFailed'
+        '401':
+          $ref: '#/components/responses/ErrorUnauthorized'
+        '403':
+          description: Cross-origin request rejected.
+        '409':
+          $ref: '#/components/responses/ErrorConflict'
+        '500':
+          $ref: '#/components/responses/ErrorInternal'
+  /host/hosts/apply:
+    post:
+      tags: [Host]
+      operationId: applyHosts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HostsRequest'
+      responses:
+        '200':
+          description: Configuration saved and activated after revision and target checks.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HostsPreview'
+        '400':
+          $ref: '#/components/responses/ErrorValidationFailed'
+        '401':
+          $ref: '#/components/responses/ErrorUnauthorized'
+        '403':
+          description: Cross-origin request rejected.
+        '409':
+          $ref: '#/components/responses/ErrorConflict'
+        '500':
+          $ref: '#/components/responses/ErrorInternal'
   /host/overview:
     get:
       tags: [Host]
@@ -4185,6 +4256,42 @@ components:
         features:
           $ref: '#/components/schemas/FeatureFlags'
       required: [app, environment, docker, features]
+    HostsState:
+      type: object
+      required: [current, managed, movable, content, exists, revision, writable, can_restore]
+      properties:
+        current: {type: string}
+        managed: {type: string}
+        movable:
+          type: array
+          description: One-based line numbers eligible for explicit import.
+          items: {type: integer}
+        content: {type: string}
+        exists: {type: boolean}
+        revision: {type: string}
+        writable: {type: boolean}
+        can_restore: {type: boolean}
+    HostsRequest:
+      type: object
+      additionalProperties: false
+      required: [revision, content, move, restore]
+      properties:
+        revision: {type: string}
+        content: {type: string}
+        move:
+          type: array
+          items: {type: integer, minimum: 1}
+        restore: {type: boolean}
+        target:
+          type: string
+          description: Exact target hash from preview, required on apply.
+    HostsPreview:
+      type: object
+      required: [current, content, target]
+      properties:
+        current: {type: string}
+        content: {type: string}
+        target: {type: string}
     HostOverviewResponse:
       type: object
       properties:

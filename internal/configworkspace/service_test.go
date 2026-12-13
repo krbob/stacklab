@@ -486,3 +486,30 @@ func runGit(t *testing.T, dir string, args ...string) {
 		t.Fatalf("git %v failed: %v\n%s", args, err, string(output))
 	}
 }
+
+func TestCreateParentsThroughLinkedWorkspace(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	link := filepath.Join(t.TempDir(), "root")
+	if err := os.Symlink(base, link); err != nil {
+		t.Fatal(err)
+	}
+	s := NewService(config.Config{RootDir: link})
+	save := func(path string) error {
+		_, err := s.SaveFile(t.Context(), SaveFileRequest{Path: path, Content: "hello", CreateParentDirectories: true})
+		return err
+	}
+	if err := save("host/hosts"); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(base, "config", "outside")); err != nil {
+		t.Fatal(err)
+	}
+	if err := save("outside/new/hosts"); err == nil {
+		t.Fatal("escaped workspace")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "new")); !os.IsNotExist(err) {
+		t.Fatal("created directory outside workspace")
+	}
+}

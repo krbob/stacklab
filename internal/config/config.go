@@ -27,6 +27,7 @@ type Config struct {
 	SystemdUnitName              string
 	DockerSystemdUnitName        string
 	DockerDaemonConfigPath       string
+	HostsHelperPath              string
 	DockerAdminHelperPath        string
 	DockerAdminUseSudo           bool
 	DockerAdminBackupDir         string
@@ -71,6 +72,7 @@ func Load() Config {
 		SystemdUnitName:              getenv("STACKLAB_SYSTEMD_UNIT", "stacklab"),
 		DockerSystemdUnitName:        getenv("STACKLAB_DOCKER_SYSTEMD_UNIT", "docker.service"),
 		DockerDaemonConfigPath:       getenv("STACKLAB_DOCKER_DAEMON_CONFIG_PATH", "/etc/docker/daemon.json"),
+		HostsHelperPath:              getenv("STACKLAB_HOSTS_HELPER_PATH", ""),
 		DockerAdminHelperPath:        getenv("STACKLAB_DOCKER_ADMIN_HELPER_PATH", ""),
 		DockerAdminUseSudo:           parseBool(getenv("STACKLAB_DOCKER_ADMIN_USE_SUDO", "false")),
 		DockerAdminBackupDir:         getenv("STACKLAB_DOCKER_ADMIN_BACKUP_DIR", filepath.Join(dataDir, "docker-admin")),

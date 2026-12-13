@@ -491,12 +491,19 @@ func (s *Service) resolveSaveTarget(normalizedPath string, createParentDirectori
 	switch {
 	case err == nil:
 	case errors.Is(err, ErrNotFound) && createParentDirectories:
-		parentResolved = filepath.Join(s.workspaceRoot, filepath.FromSlash(parentPath))
-		if err := s.ensureWithinRoot(parentResolved); err != nil {
-			return "", err
+		// Create missing parents relative to the workspace even when the
+		// configured root has a symlinked ancestor (e.g. /var on macOS).
+		root, openErr := os.OpenRoot(s.workspaceRoot)
+		if openErr != nil {
+			return "", openErr
 		}
-		if err := os.MkdirAll(parentResolved, 0o755); err != nil {
+		defer root.Close()
+		if err := root.MkdirAll(filepath.FromSlash(parentPath), 0o755); err != nil {
 			return "", fmt.Errorf("create config workspace parent directories: %w", err)
+		}
+		parentResolved, err = s.resolveExistingPath(parentPath)
+		if err != nil {
+			return "", err
 		}
 	case errors.Is(err, ErrNotFound):
 		return "", ErrNotFound

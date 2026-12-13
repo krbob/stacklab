@@ -10,6 +10,7 @@ import { NotFoundPage } from '@/pages/not-found-page'
 import { StacksPage } from '@/pages/stacks-page'
 const CreateStackPage = lazy(() => import('@/pages/create-stack-page').then((m) => ({ default: m.CreateStackPage })))
 import { HostPage } from '@/pages/host-page'
+const HostsPage = lazy(() => import('@/pages/hosts-page').then((m) => ({ default: m.HostsPage })))
 const ConfigPage = lazy(() => import('@/pages/config-page').then((m) => ({ default: m.ConfigPage })))
 const ConfigRemotePage = lazy(() => import('@/pages/config-remote-page').then((m) => ({ default: m.ConfigRemotePage })))
 const MaintenancePage = lazy(() => import('@/pages/maintenance-page').then((m) => ({ default: m.MaintenancePage })))
@@ -51,6 +52,7 @@ export function AppRoutes() {
           <Route path="stacks" element={<StacksPage />} />
           <Route path="stacks/new" element={<Suspense fallback={<PageLoading title="Create stack" />}><CreateStackPage /></Suspense>} />
           <Route path="host" element={<HostPage />} />
+          <Route path="host/hosts" element={<Suspense fallback={<PageLoading title="Hosts" />}><HostsPage /></Suspense>} />
           <Route path="config" element={<Suspense fallback={<PageLoading title="Config" />}><ConfigPage /></Suspense>} />
           <Route path="config/remote" element={<Suspense fallback={<PageLoading title="Remote updates" />}><ConfigRemotePage /></Suspense>} />
           <Route path="maintenance" element={<Suspense fallback={<PageLoading title="Maintenance" />}><MaintenancePage /></Suspense>} />
