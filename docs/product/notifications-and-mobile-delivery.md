@@ -551,7 +551,9 @@ Webhook URLs, ntfy tokens, push endpoints, payload keys and optional annotation
 text are sensitive. Mask URLs where they embed secrets, redact safe error
 classes, bound response bodies and strip log/config/credential values before
 rendering. Do not persist provider response bodies or send raw `.env`, Compose,
-command output, repository URLs or filesystem paths in phone alerts by default.
+command output, repository URLs or arbitrary filesystem paths in phone alerts.
+In summary mode, disk space and inode alerts identify the filesystem using
+only its validated `mountpoint` label. Minimal mode hides this detail.
 
 Apply different URL policies to different trust boundaries:
 

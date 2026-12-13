@@ -596,6 +596,12 @@ The receiver requires `host` and `stacklab_monitoring="true"`, accepts known
 bundled alert names, rejects truncated payloads and permits at most 100 alerts
 per request. Keep resource grouping small enough for that limit. Unknown rule
 names are ignored; `StacklabJobFailures` is owned by native job notifications.
+
+Disk space and inode alerts include the mountpoint in both firing and resolved
+summaries, for example `Low filesystem space on server (/mnt/storage).`
+Stacklab omits the mountpoint if the label is missing or fails validation.
+Minimal privacy mode hides the host and mountpoint in outgoing messages.
+
 Repeated firing webhooks use the same source occurrence and do not send a new
 push for every Alertmanager repeat interval. Recovery goes only to targets with
 provider-accepted or in-flight firing attempts that remain enabled by current
