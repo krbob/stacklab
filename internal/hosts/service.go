@@ -113,7 +113,8 @@ func (s *Service) Review(ctx context.Context, req Request, apply bool) (Preview,
 	// draft can be reviewed and retried without losing imported entries.
 	if !state.Exists || state.Content != next.Managed {
 		_, err = s.Workspace.SaveFile(ctx, configworkspace.SaveFileRequest{
-			Path: Source, Content: next.Managed, CreateParentDirectories: true, ExpectedModifiedAt: state.modified,
+			Path: Source, Content: next.Managed, CreateParentDirectories: true,
+			ExpectAbsent: !state.Exists, ExpectedModifiedAt: state.modified,
 		})
 		if errors.Is(err, configworkspace.ErrConflict) {
 			return Preview{}, ErrConflict
