@@ -168,8 +168,8 @@ func TestHandlerRegistersDomainRouteContract(t *testing.T) {
 	handler.registerRoutes()
 	routes := domainRouteContract()
 
-	if len(routes) != 138 {
-		t.Fatalf("route contract contains %d operations, want 138", len(routes))
+	if len(routes) != 139 {
+		t.Fatalf("route contract contains %d operations, want 139", len(routes))
 	}
 	for _, route := range routes {
 		route := route
@@ -310,8 +310,8 @@ func TestDomainRoutesPreserveAuthenticationPolicy(t *testing.T) {
 			t.Errorf("protected route %s returned %d, want %d", route.pattern, response.Code, http.StatusUnauthorized)
 		}
 	}
-	if protectedCount != 130 {
-		t.Fatalf("protected route count = %d, want 130", protectedCount)
+	if protectedCount != 131 {
+		t.Fatalf("protected route count = %d, want 131", protectedCount)
 	}
 }
 
