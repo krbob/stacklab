@@ -188,6 +188,28 @@ paths:
           $ref: '#/components/responses/ErrorNotFound'
         '409':
           $ref: '#/components/responses/ErrorConflict'
+    put:
+      tags:
+      - Backups
+      operationId: setBackupCoverageIgnored
+      description: Ignore or resume reporting a selection gap for one discovered source and path. Plans are unchanged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BackupCoveragePreference'
+      responses:
+        '204':
+          description: Coverage preference saved.
+        '400':
+          $ref: '#/components/responses/ErrorValidationFailed'
+        '401':
+          $ref: '#/components/responses/ErrorUnauthorized'
+        '403':
+          $ref: '#/components/responses/ErrorInvalidState'
+        '409':
+          $ref: '#/components/responses/ErrorConflict'
   /backups/schedule-preview:
     post:
       tags:
@@ -8978,12 +9000,47 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/BackupSource'
+    BackupCoveragePreference:
+      type: object
+      required: [source_id, ignored]
+      properties:
+        stack_id:
+          type: string
+        source_id:
+          type: string
+        path:
+          type: string
+        ignored:
+          type: boolean
+    BackupSourceCoverage:
+      type: object
+      properties:
+        ignored:
+          type: boolean
+        inherited:
+          type: array
+          items:
+            type: object
+            required: [plan_id, source_id]
+            properties:
+              plan_id:
+                type: string
+              source_id:
+                type: string
+              partial:
+                type: boolean
+                description: Exclusions may affect this path. Review before assuming coverage.
     BackupCoverageResponse:
       type: object
       required:
       - sources
       - plans
       properties:
+        coverage:
+          type: object
+          description: Extra coverage details keyed by discovered source ID.
+          additionalProperties:
+            $ref: '#/components/schemas/BackupSourceCoverage'
         destinations:
           type: array
           description: Repositories assigned to the plans in this stack coverage response.
@@ -9037,6 +9094,11 @@ components:
       - sources
       - plans
       properties:
+        coverage:
+          type: object
+          description: Extra coverage details keyed by discovered source ID.
+          additionalProperties:
+            $ref: '#/components/schemas/BackupSourceCoverage'
         stack_id:
           type: string
         stack_name:

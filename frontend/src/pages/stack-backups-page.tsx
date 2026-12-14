@@ -3,6 +3,7 @@ import { AsyncState } from '@/components/async-state'
 import { useApi } from '@/hooks/use-api'
 import { getStackBackups } from '@/lib/backup-api'
 import { BackupPanel, BackupStatus, buttonClass, primaryClass } from './backups/backup-primitives'
+import { CoverageToggle } from './backups/coverage-toggle'
 import { SourceLabel } from './backups/source-label'
 import { sourceCoverage } from './backups/source-coverage'
 import { UpdateProtectionPanel } from './backups/update-protection-panel'
@@ -29,8 +30,8 @@ export function StackBackupsPage() {
         }
       >
         <p className="mb-4 text-sm leading-6 text-[var(--muted)]">
-          Review each persistent mount and definition explicitly. New or changed data needs a plan review. Coverage
-          shows configured selection; successful copies and restore tests are shown in Backups.
+          Coverage includes paths inside selected directories. Check Backups for successful copies and restore tests.
+          Ignoring a source hides its coverage gap. It does not exclude data from backup plans.
         </p>
         <AsyncState
           loading={state.loading}
@@ -44,7 +45,7 @@ export function StackBackupsPage() {
         >
           <div className="space-y-3">
             {data?.sources.map((source) => {
-              const { selected, state: status } = sourceCoverage(source, data.plans)
+              const { selected, state: status } = sourceCoverage(source, data.plans, data.coverage?.[source.id])
               return (
                 <div key={source.id} className="rounded-md border border-[var(--panel-border)] p-3">
                   <div className="flex flex-wrap items-start justify-between gap-2 text-sm text-[var(--text)]">
@@ -58,21 +59,27 @@ export function StackBackupsPage() {
                   )}
                   {status === 'partial' && (
                     <p className="mt-2 text-xs text-[var(--warning)]">
-                      The plan selects a narrower configuration path; review the selected content and exclusions.
+                      Review the selected path and exclusions. The plan may cover only part of this source.
                     </p>
                   )}
                   {selected.map((selection) => (
-                    <p key={selection.plan.id} className="mt-2 text-xs text-[var(--muted)]">
+                    <p key={`${selection.plan.id}:${selection.source.id}`} className="mt-2 break-all text-xs text-[var(--muted)]">
                       <Link
                         className="text-[var(--accent)] underline underline-offset-4"
                         to={`/backups?view=plans&plan=${encodeURIComponent(selection.plan.id)}`}
                       >
                         {selection.plan.name}
                       </Link>{' '}
+                      {selection.inherited && <>via {selection.source.path} </>}
                       · {selection.plan.consistency === 'stop' ? 'Stop writers' : 'Live file capture'}
                       {selection.source.excludes?.length ? ` · Excluded: ${selection.source.excludes.join(', ')}` : ''}
                     </p>
                   ))}
+                  {status !== 'configured' && status !== 'source_changed' && (
+                    <div className="mt-2">
+                      <CoverageToggle source={source} ignored={status === 'ignored'} refresh={state.refetch} />
+                    </div>
+                  )}
                 </div>
               )
             })}

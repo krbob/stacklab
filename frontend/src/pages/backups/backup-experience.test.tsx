@@ -731,6 +731,31 @@ describe('Backup review regressions', () => {
     expect(screen.queryByText('Temporary storage error')).not.toBeInTheDocument()
   })
 
+  it('lets the operator ignore and resume a gap without claiming all sources have plans', async () => {
+    const storage = { ...source, id: 'storage', path: '/mnt/storage' }
+    const stack = { stack_id: 'demo', stack_name: 'Demo', sources: [storage], plans: [] }
+    vi.mocked(api.getBackupCoverage)
+      .mockResolvedValueOnce({ stacks: [stack] })
+      .mockResolvedValueOnce({ stacks: [{ ...stack, coverage: { storage: { ignored: true } } }] })
+      .mockResolvedValue({ stacks: [stack] })
+    vi.mocked(api.setBackupCoverageIgnored).mockRejectedValueOnce(new Error('Source changed')).mockResolvedValue(undefined)
+    render(<MemoryRouter><ProtectionDashboard data={overview} onCreatePlan={vi.fn()} onAddDestination={vi.fn()} onRun={vi.fn()} onRecovery={vi.fn()} /></MemoryRouter>)
+    const ignore = await screen.findByRole('button', { name: 'Ignore in coverage' })
+    fireEvent.click(ignore)
+    expect(await screen.findByText('Source changed')).toBeVisible()
+    expect(screen.getByText('unconfigured')).toBeVisible()
+    fireEvent.click(ignore)
+    const list = await screen.findByText('Ignored sources (1)')
+    expect(api.setBackupCoverageIgnored).toHaveBeenCalledWith({ stack_id: 'demo', source_id: 'storage', path: '/mnt/storage', ignored: true })
+    expect(screen.getAllByText('Source selection gaps')[0].parentElement).toHaveTextContent('0')
+    expect(screen.queryByText(/All discovered sources are selected/)).toBeNull()
+    fireEvent.click(list)
+    fireEvent.click(screen.getByRole('button', { name: 'Resume monitoring' }))
+    expect(await screen.findByText('unconfigured')).toBeVisible()
+    expect(api.setBackupCoverageIgnored).toHaveBeenLastCalledWith({ stack_id: 'demo', source_id: 'storage', path: '/mnt/storage', ignored: false })
+    expect(screen.getAllByText('Source selection gaps')[0].parentElement).toHaveTextContent('1')
+  })
+
   it('refreshes source coverage when the overview refresh generation changes', async () => {
     const props = {
       data: overview,

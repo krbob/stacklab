@@ -23,6 +23,7 @@ func (c *backupController) registerRoutes(mux *http.ServeMux) {
 		"PUT /api/backups/policy":                                                      c.savePolicy,
 		"DELETE /api/backups/restores/{restoreId}":                                     c.deleteRestore,
 		"GET /api/backups/restores/{restoreId}/archive":                                c.downloadRestoredArchive,
+		"PUT /api/backups/coverage":                                                    c.setCoverageIgnored,
 		"GET /api/backups/coverage":                                                    c.coverage,
 		"POST /api/backups/schedule-preview":                                           c.schedulePreview,
 		"GET /api/backups/plans/{planId}/preflight":                                    c.preflight,
@@ -117,17 +118,11 @@ func (c *backupController) stackCoverage(w http.ResponseWriter, r *http.Request)
 		c.fail(w, e)
 		return
 	}
-	plans := []backup.Plan{}
+	plans, coverage := c.backups.CoverageFor(id, sources, overview.Plans)
 	assigned := map[string]bool{}
-	for _, p := range overview.Plans {
-		for _, s := range p.Sources {
-			if s.StackID == id {
-				plans = append(plans, p)
-				for _, assignment := range p.Destinations {
-					assigned[assignment.DestinationID] = true
-				}
-				break
-			}
+	for _, plan := range plans {
+		for _, assignment := range plan.Destinations {
+			assigned[assignment.DestinationID] = true
 		}
 	}
 	destinations := []backup.Destination{}
@@ -136,7 +131,7 @@ func (c *backupController) stackCoverage(w http.ResponseWriter, r *http.Request)
 			destinations = append(destinations, destination)
 		}
 	}
-	writeJSON(w, 200, map[string]any{"sources": sources, "plans": plans, "destinations": destinations})
+	writeJSON(w, 200, map[string]any{"sources": sources, "plans": plans, "destinations": destinations, "coverage": coverage})
 }
 func (c *backupController) record(r *http.Request, action, id string) {
 	now := time.Now().UTC()

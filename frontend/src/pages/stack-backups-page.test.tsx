@@ -6,7 +6,7 @@ import { StackBackupsPage } from './stack-backups-page'
 import { getStackBackups, getUpdateProtection, saveUpdateProtection, type BackupPlan } from '@/lib/backup-api'
 
 vi.mock('@/lib/backup-api', () => ({
-  getStackBackups: vi.fn(), getUpdateProtection: vi.fn(async () => ({ auto_rollback: false, revision: 'new' })), saveUpdateProtection: vi.fn(),
+  getStackBackups: vi.fn(), setBackupCoverageIgnored: vi.fn(), getUpdateProtection: vi.fn(async () => ({ auto_rollback: false, revision: 'new' })), saveUpdateProtection: vi.fn(),
 }))
 
 it('shows shared data coverage, changed identities and newly unselected mounts separately', async () => {
@@ -19,6 +19,24 @@ it('shows shared data coverage, changed identities and newly unselected mounts s
   expect(within(screen.getByText('db → /db').closest('div')!).getByText('source changed')).toBeInTheDocument()
   expect(within(screen.getByText('cache → /cache').closest('div')!).getByText('unconfigured')).toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'Manage backup plans' })).toHaveAttribute('href', '/backups?view=plans&stack=demo')
+})
+
+it('shows which parent plan covers a bind mount', async () => {
+  const parent = { id: 'config', kind: 'managed_config', path: '/srv/config' }
+  const plan: BackupPlan = {
+    id: 'plan', name: 'Host configuration', enabled: true, consistency: 'files', sources: [parent],
+    destinations: [{ destination_id: 'nas', enabled: true, schedule: { frequency: 'manual' }, retention: { daily: 7, weekly: 4, monthly: 12 } }],
+    staging_max_bytes: 1024 ** 3, staging_ttl_hours: 24, stop_timeout_seconds: 300,
+  }
+  const child = { id: 'db', kind: 'service_mount', stack_id: 'demo', service: 'db', mount: '/data', path: '/srv/config/demo/db' }
+  vi.mocked(getStackBackups).mockResolvedValue({
+    sources: [child], plans: [plan],
+    coverage: { db: { inherited: [{ plan_id: 'plan', source_id: 'config' }] } },
+  })
+  render(<MemoryRouter initialEntries={['/stacks/demo/backups']}><Routes><Route path="/stacks/:stackId/backups" element={<StackBackupsPage />} /></Routes></MemoryRouter>)
+  expect(await screen.findByText('configured')).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Host configuration' }).parentElement).toHaveTextContent('via /srv/config')
+  expect(screen.queryByRole('button', { name: 'Ignore in coverage' })).toBeNull()
 })
 
 it('pins exactly the reviewed plan and requires saving again when its scope changes', async () => {

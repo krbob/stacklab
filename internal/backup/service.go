@@ -28,6 +28,7 @@ type persistedRun struct {
 	PlanSnapshot Plan `json:"plan_snapshot"`
 }
 type state struct {
+	IgnoredSources           map[string]string                  `json:"ignored_sources,omitempty"`
 	MaintenanceStartFailures map[string]maintenanceStartFailure `json:"maintenance_start_failures,omitempty"`
 	SnapshotClassifications  map[string]snapshotClassification  `json:"snapshot_classifications,omitempty"`
 	RetentionCursors         map[string]string                  `json:"retention_cursors,omitempty"`
