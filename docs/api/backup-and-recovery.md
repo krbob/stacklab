@@ -47,9 +47,11 @@ when maintenance needs attention.
 Discovery returns selectable logical sources. Saving and executing a plan
 re-resolve them against Compose and Docker; a changed mount identity requires
 review. Source exclusions are relative GNU tar patterns. Physical aliases
-share one archive and must agree on exclusions. Coverage compares explicit
-selection to discovered persistent mounts; adding a service never implicitly
-adds its data to a plan.
+share one archive and must agree on exclusions. Coverage includes existing
+paths under a selected directory, including global managed configuration.
+Nested symlinks, inaccessible paths and filesystem boundaries stop inheritance.
+Named volumes are matched by identity. Adding a service never adds a new
+selection to a plan.
 
 Local filesystem detection reports the numeric device identity for an existing
 path. The operator must review that the intended disk/share is mounted, then
@@ -250,8 +252,19 @@ Changing an assignment's schedule establishes a new activation boundary and grac
 unchanged schedules retain their overdue history across restart.
 
 `GET /backups/coverage` aggregates discovered stack/global sources and configured
-plans, with per-stack discovery errors. Coverage is configuration, not proof of
-a successful copy. `GET /backups/plans/{planId}/preflight` resolves current
+plans, with per-stack discovery errors. Both this response and
+`GET /stacks/{stackId}/backups` include a `coverage` map keyed by discovered
+source ID. Each `inherited` entry references a plan and its selected source.
+A `partial` flag calls for review of potentially applicable tar exclusions.
+Coverage describes configuration. Check copy history for successful backups.
+
+`PUT /backups/coverage` saves `ignored` for a discovered `source_id` and its
+current `path`. Include `stack_id` for stack sources. The server checks discovery
+again and returns 409 on a stale selection or 204 on success. Set `ignored`
+to false to resume reporting. This preference affects gap reporting only.
+It never changes archive contents, plan selections or update recovery.
+
+`GET /backups/plans/{planId}/preflight` resolves current
 sources, shared writers and consistency warnings; execution revalidates them.
 Run/copy records add phases, timestamps, duration and available byte/file
 counters. Progress is bounded structured data, never raw credential-bearing

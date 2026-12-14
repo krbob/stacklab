@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useApi } from '@/hooks/use-api'
 import { getBackupCoverage, type BackupDestination, type BackupOverview, type BackupPlan } from '@/lib/backup-api'
 import { BackupDate, BackupError, BackupPanel, BackupStatus, buttonClass, primaryClass } from './backup-primitives'
+import { CoverageToggle } from './coverage-toggle'
 import { SourceLabel } from './source-label'
 import { sourceCoverage } from './source-coverage'
 import { repositoryToolsAvailable } from './repository-evidence'
@@ -54,9 +55,11 @@ export function ProtectionDashboard({
       ].includes(copy.state) || !!copy.last_error),
   ).length
   const incomplete = !!coverage.error || (coverage.data?.stacks ?? []).some((stack) => !!stack.error)
-  const gaps = (coverage.data?.stacks ?? [])
-    .flatMap((stack) => stack.sources.map((source) => ({ stack, source, ...sourceCoverage(source, stack.plans) })))
-    .filter((item) => item.state !== 'configured')
+  const sources = (coverage.data?.stacks ?? []).flatMap((stack) =>
+    stack.sources.map((source) => ({ stack, source, ...sourceCoverage(source, stack.plans, stack.coverage?.[source.id]) })),
+  )
+  const gaps = sources.filter((item) => item.state !== 'configured' && item.state !== 'ignored')
+  const ignored = sources.filter((item) => item.state === 'ignored')
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -259,9 +262,14 @@ export function ProtectionDashboard({
             Source inventory is incomplete. Resolve discovery errors before assessing selection gaps.
           </p>
         )}
-        {coverage.data && !incomplete && gaps.length === 0 && (
+        {coverage.data && !incomplete && gaps.length === 0 && ignored.length === 0 && (
           <p className="text-sm text-[var(--muted)]">
             All discovered sources are selected by enabled plans. Check copy status above for successful protection.
+          </p>
+        )}
+        {(gaps.length > 0 || ignored.length > 0) && (
+          <p className="mb-3 text-sm text-[var(--muted)]">
+            Ignoring a source hides its coverage gap. It does not exclude data from backup plans.
           </p>
         )}
         <div className="space-y-2">
@@ -276,6 +284,7 @@ export function ProtectionDashboard({
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <BackupStatus value={state} />
+                {state !== 'source_changed' && <CoverageToggle source={source} ignored={false} refresh={coverage.refetch} />}
                 <Link className={buttonClass} to={`/backups?view=plans&stack=${encodeURIComponent(stack.stack_id)}`}>
                   Review plans
                 </Link>
@@ -283,6 +292,20 @@ export function ProtectionDashboard({
             </div>
           ))}
         </div>
+        {ignored.length > 0 && (
+          <details className="mt-4 text-sm text-[var(--text)]">
+            <summary className="cursor-pointer">Ignored sources ({ignored.length})</summary>
+            {ignored.map(({ stack, source }) => (
+              <div key={source.id} className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-md border border-[var(--panel-border)] p-3">
+                <div className="min-w-0">
+                  <p className="mb-1 text-xs text-[var(--muted)]">{stack.stack_name || 'Stacklab host'}</p>
+                  <SourceLabel source={source} />
+                </div>
+                <CoverageToggle source={source} ignored refresh={coverage.refetch} />
+              </div>
+            ))}
+          </details>
+        )}
       </BackupPanel>
     </div>
   )

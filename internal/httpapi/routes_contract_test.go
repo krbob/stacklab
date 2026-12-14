@@ -25,6 +25,7 @@ func domainRouteContract() []domainRoute {
 		{http.MethodPost, "/api/backups/recovery/demo", "POST /api/backups/recovery/{runId}"},
 		{http.MethodDelete, "/api/backups/restores/demo", "DELETE /api/backups/restores/{restoreId}"},
 		{http.MethodGet, "/api/backups/restores/demo/archive", "GET /api/backups/restores/{restoreId}/archive"},
+		{http.MethodPut, "/api/backups/coverage", "PUT /api/backups/coverage"},
 		{http.MethodGet, "/api/backups/coverage", "GET /api/backups/coverage"},
 		{http.MethodPost, "/api/backups/schedule-preview", "POST /api/backups/schedule-preview"},
 		{http.MethodGet, "/api/backups/plans/demo/preflight", "GET /api/backups/plans/{planId}/preflight"},

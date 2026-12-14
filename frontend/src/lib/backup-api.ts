@@ -4,6 +4,7 @@ import type { components, operations } from '@/lib/api-contract.generated'
 export type BackupDestination = components['schemas']['BackupDestination']
 export type BackupSecrets = components['schemas']['BackupSecrets']
 export type BackupDestinationInput = components['schemas']['BackupDestinationInput']
+export type BackupSourceCoverage = components['schemas']['BackupSourceCoverage']
 export type BackupSource = components['schemas']['BackupSource']
 export type BackupAssignment = components['schemas']['BackupAssignment']
 export type BackupPlan = components['schemas']['BackupPlan']
@@ -40,6 +41,8 @@ export const resolveBackupRecovery = (id: string, input: BackupRecoveryResolutio
   request<BackupJobResponse>(`${base}/recovery/${encode(id)}`, post(input))
 export const getBackupSources = (stackId?: string, signal?: AbortSignal) =>
   request<components['schemas']['BackupSourcesResponse']>(`${base}/sources${stackId ? `?stack_id=${encode(stackId)}` : ''}`, { signal })
+export const setBackupCoverageIgnored = (input: components['schemas']['BackupCoveragePreference']) =>
+  request<void>(`${base}/coverage`, { ...post(input), method: 'PUT' })
 export const getStackBackups = (stackId: string, signal?: AbortSignal) =>
   request<components['schemas']['BackupCoverageResponse']>(`/api/stacks/${encode(stackId)}/backups`, { signal })
 export type UpdateProtectionPolicySummary = components['schemas']['UpdateProtectionPolicy']

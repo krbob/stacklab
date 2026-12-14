@@ -154,3 +154,45 @@ func TestRecoveredFileHTTPDownloadsOnlyRegisteredRegularFiles(t *testing.T) {
 		t.Fatalf("legacy catalog %d %s", response.Code, response.Body.String())
 	}
 }
+
+func TestBackupCoverageIgnoreRequiresCurrentSource(t *testing.T) {
+	h, served, cfg := newInternalTestHandler(t)
+	h.backupCapture = backup.NewNativeCapture(cfg, h.stackReader, h.jobs.Store().Snapshot)
+	h.backups = backup.NewService(cfg, h.jobs, h.backupCapture)
+	cookies := loginInternalTestUser(t, served, "test-password")
+	const path = "/api/backups/coverage"
+	get := func() backupStackCoverage {
+		t.Helper()
+		response := performInternalJSONRequest(t, served, http.MethodGet, path, nil, cookies)
+		var data struct {
+			Stacks []backupStackCoverage `json:"stacks"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &data); err != nil || len(data.Stacks) == 0 {
+			t.Fatalf("coverage: %d %s", response.Code, response.Body.String())
+		}
+		return data.Stacks[0]
+	}
+	source := get().Sources[1]
+	input := map[string]any{"source_id": source.ID, "path": source.Path}
+	put := func(want int) {
+		t.Helper()
+		response := performInternalJSONRequest(t, served, http.MethodPut, path, input, cookies)
+		if response.Code != want {
+			t.Fatalf("save: %d %s", response.Code, response.Body.String())
+		}
+	}
+	put(http.StatusBadRequest)
+	input["ignored"] = true
+	input["path"] = "/stale/path"
+	put(http.StatusConflict)
+	input["path"] = source.Path
+	put(http.StatusNoContent)
+	if got := get(); !got.Coverage[source.ID].Ignored || len(got.Plans) != 0 {
+		t.Fatalf("saved preference: %+v", got)
+	}
+	input["ignored"] = false
+	put(http.StatusNoContent)
+	if get().Coverage[source.ID].Ignored {
+		t.Fatal("preference still set")
+	}
+}

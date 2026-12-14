@@ -379,6 +379,10 @@ func FilesystemIdentity(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return filesystemDevice(info)
+}
+
+func filesystemDevice(info os.FileInfo) (string, error) {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return "", fmt.Errorf("filesystem identification unsupported")

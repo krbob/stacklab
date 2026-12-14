@@ -14,11 +14,12 @@ import (
 )
 
 type backupStackCoverage struct {
-	StackID   string          `json:"stack_id"`
-	StackName string          `json:"stack_name"`
-	Sources   []backup.Source `json:"sources"`
-	Plans     []backup.Plan   `json:"plans"`
-	Error     string          `json:"error,omitempty"`
+	Coverage  map[string]backup.SourceCoverage `json:"coverage"`
+	StackID   string                           `json:"stack_id"`
+	StackName string                           `json:"stack_name"`
+	Sources   []backup.Source                  `json:"sources"`
+	Plans     []backup.Plan                    `json:"plans"`
+	Error     string                           `json:"error,omitempty"`
 }
 
 func (c *backupController) coverage(w http.ResponseWriter, r *http.Request) {
@@ -40,7 +41,6 @@ func (c *backupController) coverage(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range items {
 		item := &items[i]
-		item.Plans = []backup.Plan{}
 		item.Sources, err = c.backupCapture.Discover(ctx, item.StackID)
 		if err != nil {
 			item.Sources = []backup.Source{}
@@ -48,16 +48,44 @@ func (c *backupController) coverage(w http.ResponseWriter, r *http.Request) {
 			// exposing resolved Compose environment or credentials in a summary.
 			item.Error = "Source discovery failed. Check the stack definition and Docker access."
 		}
-		for _, plan := range overview.Plans {
-			for _, source := range plan.Sources {
-				if source.StackID == item.StackID {
-					item.Plans = append(item.Plans, plan)
-					break
-				}
-			}
-		}
+		item.Plans, item.Coverage = c.backups.CoverageFor(item.StackID, item.Sources, overview.Plans)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"stacks": items})
+}
+
+func (c *backupController) setCoverageIgnored(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		StackID  string `json:"stack_id"`
+		SourceID string `json:"source_id"`
+		Path     string `json:"path"`
+		Ignored  *bool  `json:"ignored"`
+	}
+	if err := decodeJSON(w, r, &input); err != nil {
+		writeDecodeJSONError(w, err)
+		return
+	}
+	if input.SourceID == "" || input.Ignored == nil {
+		c.fail(w, fmt.Errorf("%w: source_id and ignored are required", backup.ErrInvalid))
+		return
+	}
+	sources, err := c.backupCapture.Discover(r.Context(), input.StackID)
+	if err != nil {
+		c.fail(w, err)
+		return
+	}
+	for _, source := range sources {
+		if source.ID != input.SourceID || source.Path != input.Path {
+			continue
+		}
+		if err := c.backups.SetCoverageIgnored(r.Context(), source, *input.Ignored); err != nil {
+			c.fail(w, err)
+			return
+		}
+		c.record(r, "backup_coverage_save", source.ID)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeError(w, http.StatusConflict, "conflict", "Source changed. Refresh coverage and review the current source.", nil)
 }
 
 func (c *backupController) schedulePreview(w http.ResponseWriter, r *http.Request) {

@@ -25,6 +25,8 @@ export interface paths {
   "/backups/coverage": {
     /** @description Aggregate configured source coverage. Discovery failures are reported per stack; configuration coverage does not prove that a copy is current. */
     get: operations["getBackupCoverage"];
+    /** @description Ignore or resume reporting a selection gap for one discovered source and path. Plans are unchanged. */
+    put: operations["setBackupCoverageIgnored"];
   };
   "/backups/destinations": {
     post: operations["createBackupDestination"];
@@ -708,7 +710,17 @@ export interface components {
        */
       verified_at?: string;
     };
+    BackupCoveragePreference: {
+      ignored: boolean;
+      path?: string;
+      source_id: string;
+      stack_id?: string;
+    };
     BackupCoverageResponse: {
+      /** @description Extra coverage details keyed by discovered source ID. */
+      coverage?: {
+        [key: string]: components["schemas"]["BackupSourceCoverage"];
+      };
       /** @description Repositories assigned to the plans in this stack coverage response. */
       destinations?: components["schemas"]["BackupDestination"][];
       plans: components["schemas"]["BackupPlan"][];
@@ -1230,10 +1242,23 @@ export interface components {
       service?: string;
       stack_id?: string;
     };
+    BackupSourceCoverage: {
+      ignored?: boolean;
+      inherited?: {
+          /** @description Exclusions may affect this path. Review before assuming coverage. */
+          partial?: boolean;
+          plan_id: string;
+          source_id: string;
+        }[];
+    };
     BackupSourcesResponse: {
       items: components["schemas"]["BackupSource"][];
     };
     BackupStackCoverage: {
+      /** @description Extra coverage details keyed by discovered source ID. */
+      coverage?: {
+        [key: string]: components["schemas"]["BackupSourceCoverage"];
+      };
       error?: string;
       plans: components["schemas"]["BackupPlan"][];
       sources: components["schemas"]["BackupSource"][];
@@ -3230,6 +3255,24 @@ export interface operations {
       400: components["responses"]["ErrorValidationFailed"];
       401: components["responses"]["ErrorUnauthorized"];
       404: components["responses"]["ErrorNotFound"];
+      409: components["responses"]["ErrorConflict"];
+    };
+  };
+  /** @description Ignore or resume reporting a selection gap for one discovered source and path. Plans are unchanged. */
+  setBackupCoverageIgnored: {
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["BackupCoveragePreference"];
+      };
+    };
+    responses: {
+      /** @description Coverage preference saved. */
+      204: {
+        content: never;
+      };
+      400: components["responses"]["ErrorValidationFailed"];
+      401: components["responses"]["ErrorUnauthorized"];
+      403: components["responses"]["ErrorInvalidState"];
       409: components["responses"]["ErrorConflict"];
     };
   };

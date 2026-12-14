@@ -172,4 +172,38 @@ exit 1
 	if !reflect.DeepEqual(restored, approved) {
 		t.Fatalf("snapshot lost protection settings: %+v", restored)
 	}
+
+	// A global configuration plan also covers this stack's configuration,
+	// without adding the stack to the plan's explicit update protection scope.
+	var configID string
+	for _, src := range discovered.Sources {
+		if src.Kind == "managed_config" {
+			configID = src.ID
+		}
+	}
+	call(http.MethodPost, "/api/backups/plans", backup.Plan{
+		Name: "All configuration", Enabled: true, Consistency: "files",
+		Sources:      []backup.Source{{ID: "global", Kind: "managed_config", Path: filepath.Join(cfg.RootDir, "config")}},
+		Destinations: []backup.Assignment{{DestinationID: destination.ID, Enabled: true}},
+	}, &created)
+	type result struct {
+		StackID  string                           `json:"stack_id"`
+		Plans    []backup.Plan                    `json:"plans"`
+		Coverage map[string]backup.SourceCoverage `json:"coverage"`
+	}
+	var stack result
+	call(http.MethodGet, coverageURL, nil, &stack)
+	var global struct {
+		Stacks []result `json:"stacks"`
+	}
+	call(http.MethodGet, "/api/backups/coverage", nil, &global)
+	if len(global.Stacks) != 2 || global.Stacks[1].StackID != "demo" {
+		t.Fatalf("unexpected stacks: %+v", global.Stacks)
+	}
+	for _, got := range []result{stack, global.Stacks[1]} {
+		parents := got.Coverage[configID].Inherited
+		if len(got.Plans) != 2 || len(parents) != 1 || parents[0].PlanID != created.Plan.ID || parents[0].SourceID != "global" {
+			t.Fatalf("missing parent plan for %s: %+v", configID, got.Coverage)
+		}
+	}
 }

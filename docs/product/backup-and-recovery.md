@@ -80,7 +80,13 @@ changed source must be reported rather than silently omitted from a successful
 backup. Shared volumes are captured once per recovery set, with all consumer
 relationships retained and all writers considered during consistency handling.
 
-The stack view shows covered, excluded, and unconfigured persistent data.
+The stack view shows direct selections and the plan paths that cover nested
+data. **Ignore in coverage** removes an intentional gap from the count. The
+dashboard lists ignored sources separately under **Ignored sources** with a
+**Resume monitoring** action. A changed mount path needs a fresh review.
+Ignoring a gap leaves backup plans intact. To keep data out of an archive,
+review every plan that selects the path or a parent directory and remove the
+selection or configure exclusions.
 Adding a new mount or service must surface a coverage change for review rather
 than automatically uploading previously unselected data. Container writable
 layers, downloadable image layers, logs, and caches are excluded by default;
