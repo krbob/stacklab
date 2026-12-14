@@ -256,6 +256,9 @@ plans, with per-stack discovery errors. Both this response and
 `GET /stacks/{stackId}/backups` include a `coverage` map keyed by discovered
 source ID. Each `inherited` entry references a plan and its selected source.
 A `partial` flag calls for review of potentially applicable tar exclusions.
+For example, `cache/*` can omit files under `apps/db/cache`, while
+`./cache/*` only targets the cache at the archive root. Coverage treats
+unanchored exclusions conservatively without scanning the entire subtree.
 Coverage describes configuration. Check copy history for successful backups.
 
 `PUT /backups/coverage` saves `ignored` for a discovered `source_id` and its

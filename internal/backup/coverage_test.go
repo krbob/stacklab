@@ -1,7 +1,9 @@
 package backup
 
 import (
+	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -54,8 +56,8 @@ func TestCoverageRecognizesArchivedDescendants(t *testing.T) {
 		pattern string
 		partial bool
 	}{
-		{"apps", true}, {"./apps/db", true}, {"db", true}, {"apps/db/tmp", true}, {"apps/*", true}, {"apps/db-old", false},
-		{"cache/*", false}, {"db/cache", true}, {"*.log", true},
+		{"apps", true}, {"./apps/db", true}, {"db", true}, {"apps/db/tmp", true}, {"apps/*", true}, {"./apps/db-old", false},
+		{"cache/*", true}, {"./cache/*", false}, {"cache", true}, {"db/cache", true}, {"*.log", true},
 	} {
 		plans[0].Sources[0].Excludes = []string{tc.pattern}
 		_, details = s.CoverageFor("demo", candidates, plans)
@@ -91,5 +93,38 @@ func TestIgnoredCoveragePersistsOnlyForReviewedSourceAndPath(t *testing.T) {
 	_, details = s.CoverageFor("demo", []Source{storage}, nil)
 	if details[storage.ID].Ignored {
 		t.Fatal("monitoring not restored")
+	}
+}
+
+func TestInheritedCoverageMatchesTarDescendantExclusions(t *testing.T) {
+	requireGNUTar(t)
+	root := t.TempDir()
+	const rel = "apps/db"
+	const payload = rel + "/cache/payload"
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, payload)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, payload), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, pattern := range []string{"cache/*", "cache", "./cache/*", "./apps/db/cache/*", "./apps/db-old/*"} {
+		args, err := archiveArgs(root, []string{pattern})
+		if err != nil {
+			t.Fatal(err)
+		}
+		archive, err := exec.Command(tarExecutable(), args...).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		list := exec.Command(tarExecutable(), "-tf", "-")
+		list.Stdin = bytes.NewReader(archive)
+		paths, err := list.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		omitted := !bytes.Contains(paths, []byte(payload))
+		if partial := exclusionsMayApply(rel, []string{pattern}); partial != omitted {
+			t.Errorf("exclude %q: partial=%v, payload omitted=%v", pattern, partial, omitted)
+		}
 	}
 }

@@ -125,24 +125,21 @@ func inheritedPath(parent, child Source) (string, bool) {
 	return rel, true
 }
 
-// GNU tar patterns are unanchored by default. Keep ambiguous wildcard matches
-// visible for review instead of asserting full coverage.
+// GNU tar can match an unanchored exclusion at any depth inside the
+// inherited directory. Only a disjoint, root-relative pattern rules it out
+// without walking the contents of every discovered source.
 func exclusionsMayApply(rel string, excludes []string) bool {
-	for _, pattern := range excludes {
-		pattern = strings.TrimPrefix(pattern, "./")
+	for _, exclude := range excludes {
+		pattern, anchored := strings.CutPrefix(exclude, "./")
+		if !anchored {
+			return true
+		}
 		if wildcard := strings.IndexAny(pattern, `*?[\`); wildcard >= 0 {
 			// Only the directory preceding a wildcard is fixed.
 			pattern = filepath.Dir(pattern[:wildcard])
 		}
-		if pattern == "." || rel == "." || strings.Contains("/"+rel+"/", "/"+pattern+"/") {
+		if pathContains(pattern, rel) || pathContains(rel, pattern) {
 			return true
-		}
-		// An unanchored exclusion can start at any ancestor of this path.
-		for suffix := rel; suffix != ""; {
-			if strings.HasPrefix(pattern, suffix+"/") {
-				return true
-			}
-			_, suffix, _ = strings.Cut(suffix, "/")
 		}
 	}
 	return false
