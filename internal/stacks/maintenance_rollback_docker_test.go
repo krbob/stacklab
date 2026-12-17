@@ -216,8 +216,8 @@ volumes:
 			t.Fatal(err)
 		}
 		saved, observed := receipt.Services["app"], b.before["app"]
-		if saved.Source != source || saved.Model != models["app"] || saved.Runtime != observed.runtimeFingerprint || saved.Containers != observed.containerIDs {
-			t.Fatalf("%s: receipt differs: source=%t model=%t runtime=%t containers=%t", stage, saved.Source == source, saved.Model == models["app"], saved.Runtime == observed.runtimeFingerprint, saved.Containers == observed.containerIDs)
+		if saved.Source != source || saved.Model != models["app"] || saved.Runtime != observed.runtime.canonical || saved.Containers != observed.containerIDs {
+			t.Fatalf("%s: receipt differs: source=%t model=%t runtime=%t containers=%t", stage, saved.Source == source, saved.Model == models["app"], saved.Runtime == observed.runtime.canonical, saved.Containers == observed.containerIDs)
 		}
 	}
 	if names, err := reader.RecordMaintenanceConfiguration(t.Context(), stackID, nil); err != nil || !slices.Equal(names, []string{"app"}) {
@@ -387,9 +387,15 @@ volumes:
 volumes:
 `, oldID), 1)
 		write("compose.yaml", withPeer)
-		runCompose("up", "-d", "--pull", "never", "--wait", "--wait-timeout", "30")
+		// Manual up returns while the new replicas are still starting.
+		runCompose("up", "-d", "--pull", "never")
 		if err := reader.RecordDeployBaseline(t.Context(), stackID, "full-before", time.Now()); err != nil {
 			t.Fatal(err)
+		}
+		assertReceipt("after detached manual up")
+		initial, _, err := reader.loadMaintenanceConfiguration(t.Context(), stackID)
+		if err != nil || initial.Services["peer"].Runtime == "" {
+			t.Fatalf("new peer missing from deployment receipt: %v", err)
 		}
 		peerID := runCompose("ps", "-q", "peer")
 		before, exists, err := db.StackDeployBaseline(t.Context(), stackID)

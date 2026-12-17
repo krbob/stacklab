@@ -1,6 +1,7 @@
 package stacks
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -61,7 +62,7 @@ func TestRuntimeConfigurationDetectsDriftWithoutLifecycleNoise(t *testing.T) {
 			t.Fatal(err)
 		}
 		d, _ := maintenanceRuntimeFingerprint([]dockerInspectContainer{c})
-		return d
+		return d.canonical
 	}
 	baseline := digest(runtimeFixture)
 	if baseline == "" {
@@ -105,7 +106,7 @@ func TestConfigurationReceiptFailsClosedAndIsReadOnly(t *testing.T) {
 	if err := db.SetAppSetting(t.Context(), configurationKey("demo"), string(value), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	baseline := MaintenanceHealthBaseline{stackID: "demo", before: map[string]maintenanceServiceHealth{"app": {configHash: strings.Repeat("a", 64), runtimeFingerprint: "runtime", containerIDs: "containers"}}}
+	baseline := MaintenanceHealthBaseline{stackID: "demo", before: map[string]maintenanceServiceHealth{"app": {configHash: strings.Repeat("a", 64), runtime: runtimeDigests{canonical: "runtime"}, containerIDs: "containers"}}}
 	before, revision, _ := db.AppSettingWithRevision(t.Context(), configurationKey("demo"))
 	verified, prior, err := reader.verifyMaintenanceConfiguration(t.Context(), baseline, resolved, nil)
 	if err != nil || verified.before["app"].resourceDrift || prior["app"] != baseline.before["app"].configHash {
@@ -119,7 +120,7 @@ func TestConfigurationReceiptFailsClosedAndIsReadOnly(t *testing.T) {
 			current := resolved
 			switch kind {
 			case "runtime":
-				h.runtimeFingerprint = "drift"
+				h.runtime.canonical = "drift"
 			case "containers":
 				h.containerIDs = "recreated"
 			case "environment":
@@ -171,7 +172,7 @@ func TestRuntimeMountAndAliasOrderIsNotDrift(t *testing.T) {
 		if err := json.Unmarshal(data, &c); err != nil {
 			t.Fatal(err)
 		}
-		return c.runtimeFingerprint
+		return c.runtime.canonical
 	}
 	original := digest()
 	mounts := raw["Mounts"].([]any)
@@ -184,5 +185,98 @@ func TestRuntimeMountAndAliasOrderIsNotDrift(t *testing.T) {
 	mounts[0].(map[string]any)["RW"] = true
 	if got := digest(); got == original {
 		t.Fatal("sorting hid changed mount permission")
+	}
+}
+
+func TestRuntimeDNSAcrossDaemonRestart(t *testing.T) {
+	// Golden service digests from the original version 1 algorithm.
+	const before = "720f94e862388af6e2b87c5f473f643b2dd5b207f2211866e1ef83aeaca95942"
+	const after = "31477a49ed0ab4ddd702c801712389ac373577256efa8cfcf9ebd5179c8cc374"
+	const unset = `"Dns":null,"DnsOptions":null,"DnsSearch":null,`
+	const empty = `"Dns":[],"DnsOptions":[],"DnsSearch":[],`
+	inspect := func(extra, id string) dockerInspectContainer {
+		t.Helper()
+		value := strings.Replace(runtimeFixture, `"HostConfig":{`, `"HostConfig":{`+extra, 1)
+		var c dockerInspectContainer
+		if err := json.Unmarshal([]byte(strings.Replace(value, "abc", id, 1)), &c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	digest := func(fields string) runtimeDigests {
+		d, _ := maintenanceRuntimeFingerprint([]dockerInspectContainer{inspect(fields, "abc")})
+		return d
+	}
+	for _, fields := range []string{unset, empty, `"Dns":[],"DnsOptions":null,"DnsSearch":[],`} {
+		d := digest(fields)
+		if d.canonical != after || !d.matches(before) || !d.matches(after) || d.matches("") {
+			t.Errorf("incompatible version 1 DNS representation %s: %+v", fields, d)
+		}
+	}
+	for _, fields := range []string{"", `"Dns":[],"DnsSearch":[],`, `"Dns":false,"DnsOptions":[],"DnsSearch":[],`, empty + `"Unknown":[],`} {
+		if d := digest(fields); d.matches(before) || d.matches(after) {
+			t.Errorf("accepted missing, invalid or unknown field: %s", fields)
+		}
+	}
+	for _, key := range []string{"Dns", "DnsOptions", "DnsSearch"} {
+		field := `"` + key + `":`
+		a := digest(strings.Replace(unset, field+"null", field+`["a","b"]`, 1))
+		b := digest(strings.Replace(empty, field+"[]", field+`["a","b"]`, 1))
+		changed := digest(strings.Replace(empty, field+"[]", field+`["b","a"]`, 1))
+		if a.canonical != b.canonical || !b.matches(a.inspected) || b.matches(before) || b.matches(after) || changed.matches(a.inspected) || changed.matches(a.canonical) {
+			t.Errorf("lost %s values or order across restart", key)
+		}
+	}
+	old, ids := maintenanceRuntimeFingerprint([]dockerInspectContainer{inspect(unset, "a"), inspect(unset, "b")})
+	newer, nextIDs := maintenanceRuntimeFingerprint([]dockerInspectContainer{inspect(empty, "b"), inspect(empty, "a")})
+	if !newer.matches(old.inspected) || ids != nextIDs || newer.canonical != old.canonical {
+		t.Fatal("multi-replica receipt changed across restart")
+	}
+}
+
+func TestDeploymentWaitsForOriginalStartingReplicas(t *testing.T) {
+	target := maintenanceHealthTarget{replicas: 1}
+	initial := assessMaintenanceService(target, []dockerInspectContainer{maintenanceContainer("app", "running", "starting")}, maintenanceServiceHealth{}, nil)
+	initial.runtime.canonical, initial.containerIDs = "original", "ids"
+	for _, tc := range []string{"healthy", "replaced", "config changed", "restarted", "unhealthy", "cancelled", "inspection failed"} {
+		t.Run(tc, func(t *testing.T) {
+			scope := MaintenanceHealthBaseline{
+				targets: map[string]maintenanceHealthTarget{"app": target, "peer": target},
+				before:  map[string]maintenanceServiceHealth{"app": initial, "peer": {ready: true}},
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc == "cancelled" {
+				cancel()
+			}
+			polls := 0
+			observe := func(_ context.Context, _ string, targets map[string]maintenanceHealthTarget, _ map[string]maintenanceServiceHealth) (map[string]maintenanceServiceHealth, error) {
+				polls++
+				if len(targets) != 1 || targets["app"].replicas != 1 || polls > 2 {
+					t.Fatalf("unexpected poll %d: %v", polls, targets)
+				}
+				h := initial
+				if polls == 2 {
+					h.ready, h.starting = true, false
+					switch tc {
+					case "replaced":
+						h.containerIDs = "other"
+					case "config changed":
+						h.runtime.canonical = "other"
+					case "restarted":
+						h.identity += "/restarted"
+					case "unhealthy":
+						h.ready, h.regression = false, true
+					case "inspection failed":
+						return nil, os.ErrPermission
+					}
+				}
+				return map[string]maintenanceServiceHealth{"app": h}, nil
+			}
+			awaitStartingReplicas(ctx, scope, time.Millisecond, observe)
+			if scope.before["app"].ready != (tc == "healthy") || !scope.before["peer"].ready || (tc == "cancelled" && polls != 0) {
+				t.Fatalf("unexpected post-deployment observations: %+v", scope.before)
+			}
+		})
 	}
 }

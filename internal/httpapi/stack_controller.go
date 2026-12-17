@@ -354,6 +354,9 @@ func (h *stackController) runCreateStackDeployJob(job store.Job, workflow []stor
 	defer unregisterCancel()
 
 	upErr := h.stackReader.RunAction(runCtx, stackID, "up")
+	if upErr == nil {
+		h.recordStackDeployment(runCtx, stackID, job.ID)
+	}
 
 	ctx, finishCancel := h.jobFinalizationContext()
 	defer finishCancel()
@@ -377,10 +380,6 @@ func (h *stackController) runCreateStackDeployJob(job store.Job, workflow []stor
 		return
 	}
 
-	deployedAt := time.Now().UTC()
-	if err := h.stackReader.RecordDeployBaseline(ctx, stackID, job.ID, deployedAt); err != nil {
-		h.logger.Warn("record deploy baseline failed", slog.String("stack_id", stackID), slog.String("job_id", job.ID), slog.String("err", err.Error()))
-	}
 	workflow = markWorkflowSucceeded(workflow, 1)
 	if updatedJob, err := h.jobs.UpdateWorkflow(ctx, job, workflow); err == nil {
 		job = updatedJob
@@ -976,6 +975,9 @@ func (h *stackController) runStackActionJob(job store.Job, workflow []store.JobW
 	)
 	flushLogs(true)
 
+	if actionErr == nil && stackActionUpdatesDeployBaseline(job.Action) {
+		h.recordStackDeployment(runCtx, job.StackID, job.ID)
+	}
 	ctx, finishCancel := h.jobFinalizationContext()
 	defer finishCancel()
 	// Fallback for non-streaming paths (validate, down, container actions):
@@ -1023,15 +1025,6 @@ func (h *stackController) runStackActionJob(job store.Job, workflow []store.JobW
 		h.logger.Error("finish stack action job failed", slog.String("job_id", job.ID), slog.String("err", err.Error()))
 		return
 	}
-	if stackActionUpdatesDeployBaseline(finishedJob.Action) {
-		deployedAt := time.Now().UTC()
-		if finishedJob.FinishedAt != nil {
-			deployedAt = *finishedJob.FinishedAt
-		}
-		if err := h.stackReader.RecordDeployBaseline(ctx, finishedJob.StackID, finishedJob.ID, deployedAt); err != nil {
-			h.logger.Warn("record deploy baseline failed", slog.String("stack_id", finishedJob.StackID), slog.String("job_id", finishedJob.ID), slog.String("err", err.Error()))
-		}
-	}
 	if stackActionInvalidatesImageUpdates(finishedJob.Action) {
 		if err := h.stackReader.InvalidateImageUpdateStatus(ctx, finishedJob.StackID, nil); err != nil {
 			h.logger.Warn("invalidate image update status failed", slog.String("stack_id", finishedJob.StackID), slog.String("job_id", finishedJob.ID), slog.String("err", err.Error()))
@@ -1040,6 +1033,14 @@ func (h *stackController) runStackActionJob(job store.Job, workflow []store.JobW
 
 	if err := h.audit.RecordStackJob(ctx, finishedJob); err != nil {
 		h.logger.Warn("record stack action audit failed", slog.String("job_id", finishedJob.ID), slog.String("err", err.Error()))
+	}
+}
+
+// Record before FinishSucceeded releases the stack lease. Health polling uses
+// the cancellable action context, leaving the full finalization timeout intact.
+func (h *stackController) recordStackDeployment(ctx context.Context, stackID, jobID string) {
+	if err := h.stackReader.RecordDeployBaseline(ctx, stackID, jobID, time.Now().UTC()); err != nil {
+		h.logger.Warn("record deploy baseline failed", slog.String("stack_id", stackID), slog.String("job_id", jobID), slog.String("err", err.Error()))
 	}
 }
 
