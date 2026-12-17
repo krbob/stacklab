@@ -90,11 +90,65 @@ func configurationModelDigests(resolved []byte) (map[string]string, error) {
 	return result, nil
 }
 
+// Version 1 receipts predate DNS normalization. Accept the exact inspected
+// representation and the pre-restart null representation as well as the
+// canonical arrays. Only the canonical digest is written on new deployments.
+type runtimeDigests struct {
+	canonical, inspected, nullDNS string
+}
+
+func (d runtimeDigests) matches(saved string) bool {
+	return saved != "" && d.canonical != "" && (saved == d.canonical || saved == d.inspected || saved == d.nullDNS)
+}
+
+// Docker can reload unset DNS lists as [] after a daemon restart. Never
+// synthesize missing keys or change a populated list (including its order).
+// The projection is private to UnmarshalJSON and discarded after hashing.
+func inspectRuntimeDigests(stable map[string]any) (runtimeDigests, error) {
+	raw, err := canonicalConfigurationDigest(stable)
+	if err != nil {
+		return runtimeDigests{}, err
+	}
+	d := runtimeDigests{canonical: raw, inspected: raw, nullDNS: raw}
+	host, _ := stable["HostConfig"].(map[string]any)
+	var empty []string
+	hasNull, hasArray := false, false
+	for _, k := range []string{"Dns", "DnsOptions", "DnsSearch"} {
+		v, exists := host[k]
+		if !exists {
+			continue
+		}
+		if list, ok := v.([]any); ok && len(list) == 0 {
+			hasArray = true
+		} else if v == nil {
+			hasNull = true
+		} else {
+			continue
+		}
+		empty = append(empty, k)
+	}
+	if hasNull {
+		for _, k := range empty {
+			host[k] = []any{}
+		}
+		if d.canonical, err = canonicalConfigurationDigest(stable); err != nil {
+			return runtimeDigests{}, err
+		}
+	}
+	if hasArray {
+		for _, k := range empty {
+			host[k] = nil
+		}
+		d.nullDNS, err = canonicalConfigurationDigest(stable)
+	}
+	return d, err
+}
+
 // Preserve the complete Engine configuration, including fields unknown to our
 // UI model. Exclude only observed lifecycle/address allocation fields. Container
 // IDs and actual image IDs are included, so recreation needs new verification.
 func (c *dockerInspectContainer) UnmarshalJSON(data []byte) error {
-	c.runtimeFingerprint = ""
+	c.runtime = runtimeDigests{}
 	type plain dockerInspectContainer
 	if err := json.Unmarshal(data, (*plain)(c)); err != nil {
 		return err
@@ -148,25 +202,34 @@ func (c *dockerInspectContainer) UnmarshalJSON(data []byte) error {
 	}
 	stable["Networks"] = network.Networks
 	var err error
-	c.runtimeFingerprint, err = canonicalConfigurationDigest(stable)
+	c.runtime, err = inspectRuntimeDigests(stable)
 	return err
 }
 
-func maintenanceRuntimeFingerprint(containers []dockerInspectContainer) (string, string) {
+func maintenanceRuntimeFingerprint(containers []dockerInspectContainer) (runtimeDigests, string) {
 	if len(containers) == 0 {
-		return "", ""
+		return runtimeDigests{}, ""
 	}
-	records := map[string]string{}
+	records := make(map[string]string, len(containers))
 	for _, c := range containers {
-		if c.ID == "" || c.runtimeFingerprint == "" {
-			return "", ""
+		if c.ID == "" || c.runtime.canonical == "" {
+			return runtimeDigests{}, ""
 		}
 		if _, duplicate := records[c.ID]; duplicate {
-			return "", ""
+			return runtimeDigests{}, ""
 		}
-		records[c.ID] = c.runtimeFingerprint
+		records[c.ID] = c.runtime.canonical
 	}
-	runtime, _ := canonicalConfigurationDigest(records)
+	var runtime runtimeDigests
+	runtime.canonical, _ = canonicalConfigurationDigest(records)
+	for _, c := range containers {
+		records[c.ID] = c.runtime.inspected
+	}
+	runtime.inspected, _ = canonicalConfigurationDigest(records)
+	for _, c := range containers {
+		records[c.ID] = c.runtime.nullDNS
+	}
+	runtime.nullDNS, _ = canonicalConfigurationDigest(records)
 	ids, _ := canonicalConfigurationDigest(slices.Sorted(maps.Keys(records)))
 	return runtime, ids
 }
@@ -220,7 +283,7 @@ func (s *ServiceReader) verifyMaintenanceConfiguration(ctx context.Context, base
 		if !exists {
 			continue
 		}
-		if saved.Source == source && saved.Model == models[name] && saved.Model != "" && saved.Runtime != "" && saved.Runtime == health.runtimeFingerprint && saved.Containers == health.containerIDs {
+		if saved.Source == source && saved.Model == models[name] && saved.Model != "" && health.runtime.matches(saved.Runtime) && saved.Containers == health.containerIDs {
 			prior[name] = health.configHash
 		} else {
 			health.resourceDrift = true
@@ -244,6 +307,47 @@ func (s *ServiceReader) RecordDeploymentConfiguration(ctx context.Context, stack
 	return err
 }
 
+// Compose up can finish before Docker's first healthcheck. Keep the stack
+// lease while waiting for those replicas. Only the original deployment may
+// become eligible, even if a different container is healthy by the next poll.
+func awaitStartingReplicas(ctx context.Context, baseline MaintenanceHealthBaseline, interval time.Duration, observe maintenanceObserver) {
+	pending := make(map[string]maintenanceHealthTarget)
+	for name, h := range baseline.before {
+		if h.starting && !h.regression && h.containerIDs != "" && h.runtime.canonical != "" {
+			pending[name] = baseline.targets[name]
+		}
+	}
+	if len(pending) == 0 {
+		return
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for len(pending) > 0 {
+		select {
+		case <-waitCtx.Done():
+			return
+		case <-ticker.C:
+		}
+		current, err := observe(waitCtx, baseline.project, pending, baseline.before)
+		if err != nil {
+			return
+		}
+		for name := range pending {
+			initial, now := baseline.before[name], current[name]
+			if initial.identity != now.identity || initial.containerIDs != now.containerIDs || initial.runtime.canonical != now.runtime.canonical {
+				delete(pending, name)
+				continue
+			}
+			if !now.starting || now.regression {
+				baseline.before[name] = now
+				delete(pending, name)
+			}
+		}
+	}
+}
+
 func (s *ServiceReader) recordMaintenanceConfiguration(ctx context.Context, stackID string, names []string, deployed bool) ([]string, error) {
 	if s.store == nil {
 		return nil, nil
@@ -255,6 +359,9 @@ func (s *ServiceReader) recordMaintenanceConfiguration(ctx context.Context, stac
 	baseline, _, err := s.CaptureMaintenanceHealth(ctx, stackID, names)
 	if err != nil {
 		return nil, err
+	}
+	if deployed {
+		awaitStartingReplicas(ctx, baseline, maintenanceHealthPoll, observeMaintenanceHealth)
 	}
 	resolved, err := s.maintenanceHealthConfig(ctx, stackID, names)
 	if err != nil || contentSHA256(string(resolved)) != baseline.configDigest {
@@ -272,15 +379,15 @@ func (s *ServiceReader) recordMaintenanceConfiguration(ctx context.Context, stac
 	recorded := []string{}
 	for _, name := range review.services {
 		health := baseline.before[name]
-		if health.runtimeFingerprint == "" || health.containerIDs == "" {
+		if health.runtime.canonical == "" || health.containerIDs == "" {
 			continue
 		}
-		next := maintenanceConfigurationService{Source: source, Model: models[name], Runtime: health.runtimeFingerprint, Containers: health.containerIDs}
+		next := maintenanceConfigurationService{Source: source, Model: models[name], Runtime: health.runtime.canonical, Containers: health.containerIDs}
 		if old, exists := receipt.Services[name]; exists && old != next {
 			// A full deployment can leave an unchanged service running while
 			// another service changes the shared source file. Rebind its source
 			// only when both the effective model and actual runtime still match.
-			if !deployed || (old.Containers == next.Containers && (old.Model != next.Model || old.Runtime != next.Runtime)) {
+			if !deployed || (old.Containers == next.Containers && (old.Model != next.Model || !health.runtime.matches(old.Runtime))) {
 				continue
 			}
 		}

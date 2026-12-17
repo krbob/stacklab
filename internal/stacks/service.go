@@ -1010,12 +1010,12 @@ type definitionSnapshot struct {
 }
 
 type dockerInspectContainer struct {
-	runtimeFingerprint string
-	ID                 string `json:"Id"`
-	Name               string `json:"Name"`
-	Image              string `json:"Image"`
-	RestartCount       int    `json:"RestartCount"`
-	Mounts             []struct {
+	runtime      runtimeDigests
+	ID           string `json:"Id"`
+	Name         string `json:"Name"`
+	Image        string `json:"Image"`
+	RestartCount int    `json:"RestartCount"`
+	Mounts       []struct {
 		Type        string
 		Name        string
 		Destination string

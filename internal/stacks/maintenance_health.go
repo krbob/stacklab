@@ -55,21 +55,22 @@ type maintenanceHealthTarget struct {
 }
 
 type maintenanceServiceHealth struct {
-	runtimeFingerprint string
-	containerIDs       string
-	summary            string
-	ready              bool
-	unverified         bool
-	regression         bool
-	imageID            string
-	runningImageIDs    []string
-	configHash         string
-	resourceDrift      bool
-	imageRef           string
-	containerCount     int
-	native             int
-	instances          int
-	identity           string
+	runtime         runtimeDigests
+	containerIDs    string
+	summary         string
+	ready           bool
+	starting        bool
+	unverified      bool
+	regression      bool
+	imageID         string
+	runningImageIDs []string
+	configHash      string
+	resourceDrift   bool
+	imageRef        string
+	containerCount  int
+	native          int
+	instances       int
+	identity        string
 }
 
 func (s *ServiceReader) CaptureMaintenanceHealth(ctx context.Context, stackID string, serviceNames []string) (MaintenanceHealthBaseline, string, error) {
@@ -393,7 +394,7 @@ func assessMaintenanceService(target maintenanceHealthTarget, containers []docke
 		return maintenanceServiceHealth{summary: "skipped (scaled to zero)", ready: true}
 	}
 	health := maintenanceServiceHealth{ready: true, containerCount: len(containers)}
-	health.runtimeFingerprint, health.containerIDs = maintenanceRuntimeFingerprint(containers)
+	health.runtime, health.containerIDs = maintenanceRuntimeFingerprint(containers)
 	if len(containers) > 0 {
 		health.imageID = containers[0].Image
 		health.imageRef = containers[0].Config.Image
@@ -462,6 +463,7 @@ func assessMaintenanceService(target maintenanceHealthTarget, containers []docke
 			health.regression = health.regression || c.State.Status == "restarting" || c.State.Status == "dead"
 			note = "container " + normalizeContainerStatus(c.State.Status)
 		case hasNative && c.State.Health.Status != "healthy":
+			health.starting = health.starting || c.State.Health.Status == "starting"
 			switch c.State.Health.Status {
 			case "starting", "unhealthy":
 				health.regression = health.regression || c.State.Health.Status == "unhealthy"
