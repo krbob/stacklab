@@ -107,6 +107,13 @@ Local edits must first be explicitly committed in Changes. No implicit stash or
 commit is created for untracked/dirty files. Only diverged commits with a clean
 checkout, supported index flags and no submodules can start reconciliation.
 
+Remote updates checks the upstream before loading the saved draft because
+both operations take the workspace Git lock. A draft for earlier commits is
+read-only and does not block a fast-forward. Use **Download reviewed changes**
+directly if the current check allows it. If the check fails, you can still
+inspect or explicitly discard the saved draft. Check the remote again before
+downloading or applying a merge.
+
 | Endpoint | Request | Result |
 | --- | --- | --- |
 | `GET /api/git/workspace/reconcile` | None | `draft`, or `null` when no draft exists. |

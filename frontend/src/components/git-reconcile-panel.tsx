@@ -10,7 +10,20 @@ import { usePendingAction } from '@/hooks/use-pending-action'
 const button = 'rounded-md border border-[var(--panel-border)] px-3 py-2 text-sm text-[var(--text)] hover:bg-[rgba(245,165,36,0.08)] disabled:opacity-40'
 const requestFor = (draft: GitReconcileResponse) => ({ id: draft.id, revision: draft.revision })
 
-export function GitReconcilePanel({ incoming, disabled, onApplied }: { incoming: GitIncomingResponse | null; disabled: boolean; onApplied: (receipt: GitPullReceipt) => Promise<void> }) {
+function draftNotice(incoming: GitIncomingResponse | null) {
+  if (!incoming?.expected_state) return 'Check remote to verify this saved draft. You can still inspect or discard it.'
+  if (incoming.can_pull) return 'This draft compares earlier commits. You can download the reviewed changes without resolving this draft.'
+  if (incoming.behind_count === 0) return 'No merge is needed. This draft compares earlier commits and has no effect on the current checkout.'
+  if (incoming.ahead_count > 0) return 'This draft compares earlier commits. Copy any work you want to keep, then discard this draft to prepare a new one.'
+  return 'This draft compares earlier commits. See the incoming changes above for what blocks the download.'
+}
+
+export function GitReconcilePanel({ incoming, disabled, onBusyChange, onApplied }: {
+  incoming: GitIncomingResponse | null
+  disabled: boolean
+  onBusyChange?: (busy: boolean) => void
+  onApplied: (receipt: GitPullReceipt) => Promise<void>
+}) {
   const [draft, setDraft] = useState<GitReconcileResponse | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -27,7 +40,9 @@ export function GitReconcilePanel({ incoming, disabled, onApplied }: { incoming:
   const dirty = file !== null && file.editable && editor !== initialEditor
   const pending = usePendingAction(dirty)
   const busy = disabled || loading || operation !== null
-  const stale = !!draft && !!incoming && draft.expected_state !== incoming.expected_state
+  const stale = !!draft && (!incoming?.expected_state || !incoming.ahead_count || !incoming.behind_count || draft.expected_state !== incoming.expected_state)
+  const draftBusy = loading || fileLoading || operation !== null
+  useEffect(() => { onBusyChange?.(draftBusy) }, [draftBusy, onBusyChange])
 
   const load = useCallback(async () => {
     if (loadingRef.current) return
@@ -90,7 +105,7 @@ export function GitReconcilePanel({ incoming, disabled, onApplied }: { incoming:
   return <section aria-label="Reconcile local and remote changes" className="min-w-0 space-y-4 rounded-lg border border-[var(--panel-border)] bg-[var(--panel)] p-4 sm:p-5" aria-busy={loading || !!operation}>
     <UnsavedChangesGuard when={dirty} />
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h2 className="text-lg font-medium">Reconcile local and remote changes</h2>
+      <h2 className="text-lg font-medium">{stale && !draft.applied ? 'Saved reconciliation draft' : 'Reconcile local and remote changes'}</h2>
       <button className={button} disabled={busy} onClick={() => pending.requestAction(() => { void load() })}>Reload draft</button>
     </div>
     {loading && <p className="text-sm text-[var(--muted)]">Loading saved draft…</p>}
@@ -104,18 +119,20 @@ export function GitReconcilePanel({ incoming, disabled, onApplied }: { incoming:
     {draft && <>
       <p className="wrap-anywhere text-sm text-[var(--muted)]">{draft.branch} · Local {draft.local_commit.slice(0, 8)} + remote {draft.remote_commit.slice(0, 8)} · Saved draft revision {draft.revision}</p>
       {draft.applied ? <p className="text-sm text-[var(--ok)]">This merge was applied. Review the affected stacks below and push the local merge commit from Changes when ready.</p> : <>
-        {stale && <p className="text-sm text-[var(--warning)]">The checked repository state changed. Preserve any new local edits, then discard this draft and prepare a new one.</p>}
-        <p className="text-sm">{unresolved > 0 ? `${unresolved} unresolved ${unresolved === 1 ? 'conflict' : 'conflicts'}. Choose a result for each file.` : 'All conflicts resolved. Review the resulting file changes before applying.'}</p>
+        {stale
+          ? <p className="text-sm text-[var(--muted)]">{draftNotice(incoming)}</p>
+          : <p className="text-sm">{unresolved > 0 ? `${unresolved} unresolved ${unresolved === 1 ? 'conflict' : 'conflicts'}. Select a file marked Conflict, then choose a version or save an edited result.` : 'All conflicts resolved. Review the resulting file changes before applying.'}</p>}
         <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(12rem,1fr)_minmax(0,3fr)]">
           <div className="min-w-0 space-y-2" aria-label="Merge files">
             {paths.map((path) => {
               const item = draft.conflicts.find((entry) => entry.path === path)
+              const status = !item ? 'Merged automatically' : item.resolved ? 'Resolved — review result' : 'Conflict'
               return <button key={path} className={`${button} w-full space-y-1 text-left ${path === selectedPath ? 'bg-[rgba(245,165,36,0.12)]' : ''}`} disabled={busy || dialog !== null} onClick={() => pending.requestAction(() => { void openFile(path) })}>
                 <span className="block wrap-anywhere font-mono text-xs">{path}</span>
-                <span className={`block text-xs ${item && !item.resolved ? 'text-[var(--warning)]' : 'text-[var(--muted)]'}`}>{item ? (item.resolved ? 'Resolved — review result' : 'Conflict') : 'Merged automatically'}</span>
+                <span className={`block text-xs ${item && !item.resolved && !stale ? 'text-[var(--warning)]' : 'text-[var(--muted)]'}`}>{stale ? 'Saved draft' : status}</span>
               </button>
             })}
-            {paths.length === 0 && <p className="text-sm text-[var(--muted)]">The resulting files match the local version. Applying still records both histories in a merge commit.</p>}
+            {!stale && paths.length === 0 && <p className="text-sm text-[var(--muted)]">The resulting files match the local version. Applying still records both histories in a merge commit.</p>}
           </div>
           <div className="min-w-0 space-y-4" aria-busy={fileLoading}>
             {fileLoading && <p className="text-sm">Loading merge file…</p>}
@@ -128,30 +145,35 @@ export function GitReconcilePanel({ incoming, disabled, onApplied }: { incoming:
                   <Version title="Local" value={file.local} />
                   <Version title="Remote" value={file.remote} />
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  <button className={button} disabled={busy || stale} onClick={() => pending.requestAction(() => resolve('local'))}>{file.local.exists ? 'Use local version' : 'Use local deletion'}</button>
-                  <button className={button} disabled={busy || stale} onClick={() => pending.requestAction(() => resolve('remote'))}>{file.remote.exists ? 'Use remote version' : 'Use remote deletion'}</button>
-                  <button className={button} disabled={busy || stale} onClick={() => pending.requestAction(() => resolve('delete'))}>Delete in merged result</button>
-                </div>
-                {file.editable && <div className="space-y-2">
-                  <label className="block space-y-2 text-sm"><span>Edited result</span><textarea aria-label="Edited merge result" value={editor} onChange={(e) => setEditor(e.target.value)} disabled={busy || stale} spellCheck={false} className="min-h-48 w-full rounded-md border border-[var(--panel-border)] bg-[var(--bg)] p-3 font-mono text-xs" /></label>
-                  <button className={button} disabled={busy || stale} onClick={() => resolve('edit')}>Save edited result</button>
-                  <p className="text-xs text-[var(--muted)]">Saved only in this draft. The result keeps the local file mode when present, otherwise the remote mode.</p>
+                {!stale && <div className="flex flex-wrap gap-2">
+                  <button className={button} disabled={busy} onClick={() => pending.requestAction(() => resolve('local'))}>{file.local.exists ? 'Use local version' : 'Use local deletion'}</button>
+                  <button className={button} disabled={busy} onClick={() => pending.requestAction(() => resolve('remote'))}>{file.remote.exists ? 'Use remote version' : 'Use remote deletion'}</button>
+                  <button className={button} disabled={busy} onClick={() => pending.requestAction(() => resolve('delete'))}>Delete in merged result</button>
                 </div>}
-                {!file.editable && <p className="text-xs text-[var(--muted)]">Binary, large, non-regular and unmanaged files support version selection. Text editing is available for ordinary managed files up to 256 KiB.</p>}
+                {file.editable && (!stale || file.choice === 'edit' || dirty) && <div className="space-y-2">
+                  <label className="block space-y-2 text-sm">
+                    <span>{stale ? (dirty ? 'Unsaved edits' : 'Saved result') : 'Edited result'}</span>
+                    <textarea aria-label="Edited merge result" value={editor} onChange={(e) => setEditor(e.target.value)} readOnly={stale} disabled={busy} spellCheck={false} className="min-h-48 w-full rounded-md border border-[var(--panel-border)] bg-[var(--bg)] p-3 font-mono text-xs" />
+                  </label>
+                  {!stale && <>
+                    <button className={button} disabled={busy} onClick={() => resolve('edit')}>Save edited result</button>
+                    <p className="text-xs text-[var(--muted)]">Saved only in this draft. The result keeps the local file mode when present, otherwise the remote mode.</p>
+                  </>}
+                </div>}
+                {!stale && !file.editable && <p className="text-xs text-[var(--muted)]">Binary, large, non-regular and unmanaged files support version selection. Text editing is available for ordinary managed files up to 256 KiB.</p>}
               </>}
               {(!conflict || conflict.resolved) && <div className="space-y-2"><h4 className="text-sm font-medium">Result compared with local configuration</h4>{file.diff ? <DiffView diff={file.diff} truncated={file.truncated} /> : <p className="text-sm text-[var(--muted)]">No file content change from the local commit.</p>}</div>}
             </>}
           </div>
         </div>
-        <p className="text-sm text-[var(--muted)]">Apply creates a local merge commit and updates the checkout. Applications watching mounted files may react immediately. Push and container reload remain separate actions.</p>
+        {!stale && <p className="text-sm text-[var(--muted)]">Apply creates a local merge commit and updates the checkout. Applications watching mounted files may react immediately. Push and container reload remain separate actions.</p>}
       </>}
       <div className="flex flex-wrap gap-2 border-t border-[var(--panel-border)] pt-4">
-        {!draft.applied && <button className={button} disabled={busy || stale || !draft.ready || dirty || fileLoading} onClick={() => { setError(null); setDialog('apply') }}>Review and apply merge</button>}
+        {!draft.applied && !stale && <button className={button} disabled={busy || !draft.ready || dirty || fileLoading} onClick={() => { setError(null); setDialog('apply') }}>Review and apply merge</button>}
         <button className={button} disabled={busy} onClick={() => { setError(null); setDialog('discard') }}>{draft.applied ? 'Clear completed draft' : 'Discard draft'}</button>
       </div>
     </>}
-    {dialog && draft && <ConfirmDialog title={dialog === 'apply' ? 'Apply merged configuration?' : 'Discard reconciliation draft?'} message={dialog === 'apply' ? `Merge local ${draft.local_commit.slice(0,8)} with remote ${draft.remote_commit.slice(0,8)} and replace the listed checkout files with the reviewed result. Mounted configuration may react immediately. Existing commits remain in history; push and container reload are separate.` : 'Delete this private draft and its saved resolutions. The managed checkout, commits and running containers remain unchanged.'} items={dialog === 'apply' ? draft.files.map((item) => item.path) : []} confirmLabel={dialog === 'apply' ? 'Apply merged configuration' : 'Discard draft'} confirming={!!operation} error={error} onCancel={() => setDialog(null)} onConfirm={() => { void run(dialog, async () => {
+    {dialog && draft && <ConfirmDialog title={dialog === 'apply' ? 'Apply merged configuration?' : 'Discard reconciliation draft?'} message={dialog === 'apply' ? `Merge local ${draft.local_commit.slice(0,8)} with remote ${draft.remote_commit.slice(0,8)} and replace the listed checkout files with the reviewed result. Mounted configuration may react immediately. Existing commits remain in history; push and container reload are separate.` : 'Delete this private draft, its saved resolutions and any unsaved edits? The managed checkout, commits and running containers remain unchanged.'} items={dialog === 'apply' ? draft.files.map((item) => item.path) : []} confirmLabel={dialog === 'apply' ? 'Apply merged configuration' : 'Discard draft'} confirming={!!operation} error={error} onCancel={() => setDialog(null)} onConfirm={() => { void run(dialog, async () => {
       if (dialog === 'apply') {
         const result = await applyGitReconcile(requestFor(draft))
         setFile(null); setSelectedPath(null); setDraft({ ...draft, applied: true }); setDialog(null)

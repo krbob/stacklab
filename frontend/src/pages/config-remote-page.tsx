@@ -30,6 +30,8 @@ export function ConfigRemotePage() {
   const { incoming, checking, error, refresh: checkRemote } = useGitSync(false)
   const [lastPull, setLastPull] = useState<GitPullReceipt | null>(null)
   const checkingRef = useRef(false)
+  const [initialCheckDone, setInitialCheckDone] = useState(false)
+  const [draftBusy, setDraftBusy] = useState(true)
   const [diff, setDiff] = useState<GitIncomingDiffResponse | null>(null)
   const [diffError, setDiffError] = useState<string | null>(null)
   const [diffLoading, setDiffLoading] = useState(false)
@@ -64,7 +66,12 @@ export function ConfigRemotePage() {
     try {
       const result = await checkRemote()
       if (result) setLastPull(result.last_pull ?? null)
-    } finally { checkingRef.current = false }
+    } finally {
+      checkingRef.current = false
+      // Fetch and draft inspection both take the server's Git lock. Mount the
+      // panel once, after this page's first check, even if a banner cached a result.
+      setInitialCheckDone(true)
+    }
   }, [checkRemote])
 
   useEffect(() => { void refresh(); void loadStacks() }, [refresh, loadStacks])
@@ -113,7 +120,8 @@ export function ConfigRemotePage() {
 
   const affected = [...new Set(lastPull?.files.flatMap((file) => file.stack_id ? [file.stack_id] : []) ?? [])].sort()
   const blocked = incoming?.reason || incoming?.blocked_reason
-  const busy = checking || downloading || reloading || startingReload
+  const pageBusy = checking || downloading || reloading || startingReload
+  const busy = pageBusy || draftBusy
 
   return (
     <div className="space-y-5" data-testid="config-remote-page">
@@ -153,12 +161,21 @@ export function ConfigRemotePage() {
           </div>}
           {incoming.behind_count > 0 && <div className="space-y-3 border-t border-[var(--panel-border)] pt-4">
             <p className="text-sm text-[var(--muted)]">Download updates the whole repository. Applications watching mounted configuration may react as soon as files change.</p>
-            <button className={button} disabled={!incoming.can_pull || busy || !!error} onClick={() => { setDownloadError(null); setReviewDownload(true) }}>Download reviewed changes</button>
+            <button className={button} disabled={!incoming.can_pull || busy || diffLoading || !!error} onClick={() => { setDownloadError(null); setReviewDownload(true) }}>Download reviewed changes</button>
           </div>}
         </>}
       </section>
 
-      <GitReconcilePanel incoming={incoming} disabled={busy || !!error || reviewDownload} onApplied={async (receipt) => { setLastPull(receipt); setMessage(`Applied merge ${receipt.head_commit.slice(0, 8)}. Review the affected stacks below; push the merge commit from Changes when ready.`); await Promise.all([refresh(), loadStacks()]) }} />
+      {initialCheckDone && <GitReconcilePanel
+        incoming={error ? null : incoming}
+        disabled={pageBusy || diffLoading || reviewDownload}
+        onBusyChange={setDraftBusy}
+        onApplied={async (receipt) => {
+          setLastPull(receipt)
+          setMessage(`Applied merge ${receipt.head_commit.slice(0, 8)}. Review the affected stacks below; push the merge commit from Changes when ready.`)
+          await Promise.all([refresh(), loadStacks()])
+        }}
+      />}
 
       <section className={panel}>
         <h2 className="text-lg font-medium">2. Apply configuration</h2>
