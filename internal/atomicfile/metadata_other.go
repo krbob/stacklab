@@ -6,10 +6,10 @@ import "os"
 
 type platformMetadata struct{}
 
-func snapshotPlatformMetadata(string, os.FileInfo) (platformMetadata, error) {
+func snapshotPlatformMetadata(metadataSource, os.FileInfo) (platformMetadata, error) {
 	return platformMetadata{}, nil
 }
 
-func applyPlatformMetadata(*os.File, string, platformMetadata, ownerGroupPolicy) error {
+func applyPlatformMetadata(*os.File, platformMetadata, ownerGroupPolicy) error {
 	return nil
 }

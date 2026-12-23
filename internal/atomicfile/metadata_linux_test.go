@@ -68,7 +68,7 @@ func TestOwnershipAdoptionKeepsACLWhenNamedUserBecomesOwner(t *testing.T) {
 		}},
 	}
 	permissionDenied := func(int, int) error { return unix.EPERM }
-	if err := applyPlatformMetadataWithChown(file, file.Name(), metadata, allowOwnerGroupAdoption, permissionDenied); err != nil {
+	if err := applyPlatformMetadataWithChown(file, metadata, allowOwnerGroupAdoption, permissionDenied); err != nil {
 		if xattrUnavailable(err) || errors.Is(err, unix.EINVAL) {
 			t.Skipf("POSIX ACL unavailable: %v", err)
 		}

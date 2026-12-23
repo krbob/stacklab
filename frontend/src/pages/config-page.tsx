@@ -1016,7 +1016,12 @@ export function ConfigPage() {
           review={{
             target: fileToRestore.path,
             scope: ['This file and its staged changes.'],
-            impact: ['Services reading this configuration may pick up the restored content.'],
+            impact: [
+              'Services reading this configuration may pick up the restored content.',
+              ...(fileToRestore.status === 'modified'
+                ? ['If Stacklab cannot preserve the current owner or group, the Stacklab service will own the restored file.']
+                : []),
+            ],
             snapshot: `Source: local commit ${fileToRestore.restore_commit?.slice(0, 12)}.`,
             recovery: 'Discarded uncommitted changes cannot be recovered through Stacklab.',
           }}

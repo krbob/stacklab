@@ -139,7 +139,7 @@ func stageContent(directory string, content []byte, pattern string, metadata met
 		return "", fmt.Errorf("write temporary file: %w", err)
 	}
 	if metadata.exists {
-		if err := applyPlatformMetadata(tempFile, tempPath, metadata.platform, ownerGroupPolicy); err != nil {
+		if err := applyPlatformMetadata(tempFile, metadata.platform, ownerGroupPolicy); err != nil {
 			cleanup()
 			return "", fmt.Errorf("preserve file metadata: %w", err)
 		}
@@ -161,6 +161,29 @@ func stageContent(directory string, content []byte, pattern string, metadata met
 	return tempPath, nil
 }
 
+// Use an already opened file when the caller has confined access to a directory
+// handle. Ordinary path-based writes can read metadata without opening the data.
+type metadataSource struct {
+	path string
+	file *os.File
+}
+
+// CopyMetadataAdoptingOwnership copies ownership and extended attributes from
+// the open original to its staged replacement. As with WriteStringAdoptingOwnership,
+// a denied chown leaves the replacement's owner/group in place. The caller must
+// apply the desired permission bits last, after copying any ACL.
+func CopyMetadataAdoptingOwnership(original, replacement *os.File) error {
+	info, err := original.Stat()
+	if err != nil {
+		return err
+	}
+	metadata, err := snapshotPlatformMetadata(metadataSource{file: original}, info)
+	if err != nil {
+		return err
+	}
+	return applyPlatformMetadata(replacement, metadata, allowOwnerGroupAdoption)
+}
+
 type metadataSnapshot struct {
 	exists   bool
 	mode     os.FileMode
@@ -180,7 +203,7 @@ func snapshotMetadata(path string, explicitMode *os.FileMode) (metadataSnapshot,
 		}
 		snapshot.exists = true
 		snapshot.mode = info.Mode() & supportedModeBits
-		platform, platformErr := snapshotPlatformMetadata(path, info)
+		platform, platformErr := snapshotPlatformMetadata(metadataSource{path: path}, info)
 		if platformErr != nil {
 			return metadataSnapshot{}, fmt.Errorf("snapshot file metadata: %w", platformErr)
 		}

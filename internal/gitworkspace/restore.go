@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 
+	"stacklab/internal/atomicfile"
 	"stacklab/internal/stacks"
 )
 
@@ -44,7 +45,7 @@ func canRestore(item StatusItem) bool {
 // Bind the review to HEAD, this path's index entry and its on-disk bytes and
 // metadata. A timestamp alone misses staged changes and deleted-file races.
 func (s *Service) restoreReview(ctx context.Context, path string) (restoreReview, error) {
-	state, _, err := s.restoreFileState(path)
+	state, err := s.restoreFileState(path)
 	if err != nil {
 		return restoreReview{}, err
 	}
@@ -121,49 +122,64 @@ func (s *Service) restoreParent(path string, create bool) (*os.Root, string, err
 	return parent, parts[len(parts)-1], nil
 }
 
-func (s *Service) restoreFileState(path string) (string, os.FileInfo, error) {
-	parent, name, err := s.restoreParent(path, false)
-	if errors.Is(err, os.ErrNotExist) {
-		return "missing", nil, nil
-	}
-	if err != nil {
-		return "", nil, err
-	}
-	defer parent.Close()
+// openRestoreFile returns a nil file for a deleted path. Pin the original
+// inode for both review and metadata copying without following a symlink.
+func openRestoreFile(parent *os.Root, name string) (*os.File, os.FileInfo, error) {
 	info, err := parent.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
-		return "missing", nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return "", nil, ErrPathNotFile
+		return nil, nil, ErrPathNotFile
 	}
 	file, err := parent.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
-	defer file.Close()
 	opened, err := file.Stat()
 	if err != nil {
-		return "", nil, err
+		file.Close()
+		return nil, nil, err
 	}
 	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
-		return "", nil, ErrConflict
+		file.Close()
+		return nil, nil, ErrConflict
 	}
+	return file, info, nil
+}
+
+func (s *Service) restoreFileState(path string) (string, error) {
+	parent, name, err := s.restoreParent(path, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return "missing", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer parent.Close()
+	file, info, err := openRestoreFile(parent, name)
+	if err != nil {
+		return "", err
+	}
+	if file == nil {
+		return "missing", nil
+	}
+	defer file.Close()
 	hash := sha256.New()
 	if _, err := io.Copy(hash, file); err != nil {
-		return "", nil, err
+		return "", err
 	}
 	after, err := file.Stat()
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 	if !info.ModTime().Equal(after.ModTime()) || info.Size() != after.Size() || info.Mode() != after.Mode() {
-		return "", nil, ErrConflict
+		return "", ErrConflict
 	}
-	return fmt.Sprintf("%x:%d:%d:%d", hash.Sum(nil), info.Mode(), info.Size(), info.ModTime().UnixNano()), info, nil
+	return fmt.Sprintf("%x:%d:%d:%d", hash.Sum(nil), info.Mode(), info.Size(), info.ModTime().UnixNano()), nil
 }
 
 func (s *Service) RestoreFile(ctx context.Context, request RestoreFileRequest) (response RestoreFileResponse, resultErr error) {
@@ -269,19 +285,19 @@ func (s *Service) RestoreFile(ctx context.Context, request RestoreFileRequest) (
 	if _, err := io.Copy(destination, source); err != nil {
 		return response, err
 	}
-	_, oldInfo, err := s.restoreFileState(path)
+	original, oldInfo, err := openRestoreFile(parent, name)
 	if err != nil {
 		return response, err
 	}
 	mode := sourceInfo.Mode().Perm()
-	if oldInfo != nil {
-		// Preserve private read/write permissions while restoring Git's execute bit.
-		mode = oldInfo.Mode().Perm()&^0o111 | mode&0o111
-		if stat, ok := oldInfo.Sys().(*syscall.Stat_t); ok {
-			if err := destination.Chown(int(stat.Uid), int(stat.Gid)); err != nil {
-				return response, err
-			}
+	if original != nil {
+		defer original.Close()
+		// Copy the access ACL before setting its mask. Keep private read/write
+		// permissions while restoring Git's execute bit.
+		if err := atomicfile.CopyMetadataAdoptingOwnership(original, destination); err != nil {
+			return response, err
 		}
+		mode = oldInfo.Mode().Perm()&^0o111 | mode&0o111
 	}
 	if err := destination.Chmod(mode); err != nil {
 		return response, err

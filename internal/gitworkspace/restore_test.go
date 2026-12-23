@@ -196,6 +196,34 @@ func TestRestoreRejectsUnsupportedFilesAndOperations(t *testing.T) {
 	}
 }
 
+func TestRestoreRequiresParentWriteAccess(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("requires a non-root user")
+	}
+	s, root := deletionService(t)
+	const path = "config/samba/app.conf"
+	target := filepath.Join(root, path)
+	mustWriteFile(t, target, "staged\n")
+	runGit(t, root, "add", path)
+	mustWriteFile(t, target, "working\n")
+	request := restoreRequest(t, s, path)
+	parent := filepath.Dir(target)
+	if err := os.Chmod(parent, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+	if _, err := s.RestoreFile(t.Context(), request); !errors.Is(err, ErrPermissionDenied) {
+		t.Fatalf("restore error = %v, want permission denied", err)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != "working\n" {
+		t.Fatalf("working copy = %q, %v", data, err)
+	}
+	if got := gitOutput(t, root, "show", ":"+path); got != "staged\n" {
+		t.Fatalf("index content = %q", got)
+	}
+}
+
 func TestRestoreRejectsSymlinkReplacements(t *testing.T) {
 	t.Parallel()
 	for _, parentLink := range []bool{false, true} {

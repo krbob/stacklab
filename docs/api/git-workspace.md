@@ -469,8 +469,13 @@ review returns `409 edit_conflict`; reload the diff before trying again.
 New files absent from HEAD, renames, conflicts, directories, symbolic links,
 paths through symbolic links, and Git metadata cannot be restored through this
 endpoint. New untracked files retain the separate **Delete file** action.
-Deleted parent directories are recreated as needed. Existing file ownership
-and private read/write permissions are preserved; Git's execute bit is restored.
+Deleted parent directories are recreated as needed. For an existing file,
+Stacklab preserves read/write permissions, ACLs and supported extended
+attributes, and restores Git's execute bit. As in the workspace editor, if the
+system denies assigning the existing owner or group to the replacement, the
+replacement keeps the Stacklab service's ownership. This allows **Discard
+changes** after ACL-based **Repair access**. Stacklab still needs permission to
+create and replace files in the parent directory.
 
 Restoration requires authentication and a same-origin request, shares the Git
 mutation lock, and holds an exclusively owned `index.lock`. An existing lock

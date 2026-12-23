@@ -378,6 +378,11 @@ go run ./scripts/dev/seed-retention-fixtures.go \
 - **G-git4** Plik z `!commit_allowed` (np. zablokowany) → checkbox disabled + ⚠.
 - **G-git5** „Not a Git repository" — gdy root nie jest repo, sekcja Changes
   pokazuje powód zamiast błędu.
+- **G-git6** W katalogu zapisywalnym przez usługę zmień śledzony plik testowy,
+  ustaw właściciela `root:root` i tryb `0600`. W Changes użyj „Repair access”
+  ze strategią ACL. Zapisz wynik `getfacl -cn`, a następnie wybierz „Discard
+  changes”. Sprawdź zgodność pliku i indeksu z `HEAD` oraz zachowanie wpisów
+  ACL. Jeśli usługa nie może wykonać `chown`, zostaje właścicielem nowego pliku.
 - **W6** Per-stack Files (`/stacks/:id/files`): edycja np. `Dockerfile`;
   compose.yaml/.env przekierowują do Editora.
 - **W7** Root-owned workspace: ustaw katalog stacka i pomocniczy plik jako
