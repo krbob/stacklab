@@ -107,6 +107,13 @@ Local edits must first be explicitly committed in Changes. No implicit stash or
 commit is created for untracked/dirty files. Only diverged commits with a clean
 checkout, supported index flags and no submodules can start reconciliation.
 
+Remote updates checks the upstream before loading the saved draft because
+both operations take the workspace Git lock. A draft for earlier commits is
+read-only and does not block a fast-forward. Use **Download reviewed changes**
+directly if the current check allows it. If the check fails, you can still
+inspect or explicitly discard the saved draft. Check the remote again before
+downloading or applying a merge.
+
 | Endpoint | Request | Result |
 | --- | --- | --- |
 | `GET /api/git/workspace/reconcile` | None | `draft`, or `null` when no draft exists. |
@@ -469,8 +476,13 @@ review returns `409 edit_conflict`; reload the diff before trying again.
 New files absent from HEAD, renames, conflicts, directories, symbolic links,
 paths through symbolic links, and Git metadata cannot be restored through this
 endpoint. New untracked files retain the separate **Delete file** action.
-Deleted parent directories are recreated as needed. Existing file ownership
-and private read/write permissions are preserved; Git's execute bit is restored.
+Deleted parent directories are recreated as needed. For an existing file,
+Stacklab preserves read/write permissions, ACLs and supported extended
+attributes, and restores Git's execute bit. As in the workspace editor, if the
+system denies assigning the existing owner or group to the replacement, the
+replacement keeps the Stacklab service's ownership. This allows **Discard
+changes** after ACL-based **Repair access**. Stacklab still needs permission to
+create and replace files in the parent directory.
 
 Restoration requires authentication and a same-origin request, shares the Git
 mutation lock, and holds an exclusively owned `index.lock`. An existing lock

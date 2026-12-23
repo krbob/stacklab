@@ -827,6 +827,7 @@ describe('ConfigPage', () => {
     expect(within(dialog).getByText('config/demo/app.conf')).toBeInTheDocument()
     expect(dialog).toHaveTextContent('staged changes')
     expect(dialog).toHaveTextContent('abc123456789')
+    expect(dialog.textContent?.includes('will own the restored file')).toBe(status === 'modified')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     expect(mockRestoreGitWorkspaceFile).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: label }))

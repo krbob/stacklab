@@ -91,6 +91,20 @@ describe('reconciliation UI', () => {
     expect(screen.getByRole('textbox')).toHaveValue('unsaved')
   })
 
+  it('keeps unsaved edits available to copy when a remote check supersedes the draft', async () => {
+    const view = page()
+    fireEvent.click(await screen.findByRole('button', { name: /config\/demo\/app.conf/ }))
+    fireEvent.change(await screen.findByRole('textbox'), { target: { value: 'keep this text' } })
+    const newer = { ...incoming, expected_state: 'newer' }
+    view.rerender(<MemoryRouter><GitReconcilePanel incoming={newer} disabled={false} onApplied={onApplied} /></MemoryRouter>)
+    expect(screen.getByText(/Copy any work you want to keep/)).toBeInTheDocument()
+    expect(screen.getByRole('textbox')).toHaveValue('keep this text')
+    expect(screen.getByRole('textbox')).toHaveAttribute('readonly')
+    expect(screen.queryByRole('button', { name: 'Save edited result' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Use remote version' })).not.toBeInTheDocument()
+    expect(api.resolveGitReconcile).not.toHaveBeenCalled()
+  })
+
   it('discards a late file result when the draft is reloaded', async () => {
     let resolve!: (value: GitReconcileFileResponse) => void
     vi.mocked(api.getGitReconcileFile).mockReturnValue(new Promise((done) => { resolve = done }))

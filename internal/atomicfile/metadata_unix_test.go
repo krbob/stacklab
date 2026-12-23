@@ -128,7 +128,7 @@ func TestApplyPlatformMetadataAdoptsOwnershipOnlyForPermissionErrors(t *testing.
 		t.Fatalf("CreateTemp(strict) error = %v", err)
 	}
 	t.Cleanup(func() { _ = strictFile.Close() })
-	if err := applyPlatformMetadataWithChown(strictFile, strictFile.Name(), metadata, requireOwnerGroupPreservation, permissionDenied); !errors.Is(err, os.ErrPermission) {
+	if err := applyPlatformMetadataWithChown(strictFile, metadata, requireOwnerGroupPreservation, permissionDenied); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("strict metadata error = %v, want permission denied", err)
 	}
 
@@ -137,7 +137,7 @@ func TestApplyPlatformMetadataAdoptsOwnershipOnlyForPermissionErrors(t *testing.
 		t.Fatalf("CreateTemp(adopted) error = %v", err)
 	}
 	t.Cleanup(func() { _ = adoptedFile.Close() })
-	if err := applyPlatformMetadataWithChown(adoptedFile, adoptedFile.Name(), metadata, allowOwnerGroupAdoption, permissionDenied); err != nil {
+	if err := applyPlatformMetadataWithChown(adoptedFile, metadata, allowOwnerGroupAdoption, permissionDenied); err != nil {
 		if xattrUnavailable(err) {
 			t.Skipf("extended attributes unavailable: %v", err)
 		}
@@ -153,7 +153,7 @@ func TestApplyPlatformMetadataAdoptsOwnershipOnlyForPermissionErrors(t *testing.
 	}
 	t.Cleanup(func() { _ = nonPermissionFile.Close() })
 	unexpectedFailure := func(int, int) error { return syscall.EIO }
-	if err := applyPlatformMetadataWithChown(nonPermissionFile, nonPermissionFile.Name(), metadata, allowOwnerGroupAdoption, unexpectedFailure); !errors.Is(err, syscall.EIO) {
+	if err := applyPlatformMetadataWithChown(nonPermissionFile, metadata, allowOwnerGroupAdoption, unexpectedFailure); !errors.Is(err, syscall.EIO) {
 		t.Fatalf("non-permission metadata error = %v, want EIO", err)
 	}
 }
