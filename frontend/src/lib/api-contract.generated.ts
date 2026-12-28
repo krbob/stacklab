@@ -445,6 +445,15 @@ export interface paths {
       };
     };
   };
+  "/stacks/{stackId}/deployment-review": {
+    get: operations["reviewExternalDeployment"];
+    post: operations["acceptExternalDeployment"];
+    parameters: {
+      path: {
+        stackId: components["parameters"]["StackId"];
+      };
+    };
+  };
   "/stacks/{stackId}/resolved-config": {
     get: operations["getResolvedConfig"];
     post: operations["previewResolvedConfig"];
@@ -1395,6 +1404,23 @@ export interface components {
       remove_data: boolean;
       remove_definition: boolean;
       remove_runtime: boolean;
+    };
+    DeploymentReview: {
+      manual_only: boolean;
+      reason?: string;
+      /** @description Opaque snapshot identity provided only when ready. */
+      revision?: string;
+      services: ({
+          changed_fields?: string[];
+          digest?: string;
+          environment_keys?: string[];
+          name: string;
+          reason?: string;
+          /** @enum {string} */
+          status: "unchanged" | "recreated" | "digest" | "blocked";
+        })[];
+      /** @enum {string} */
+      status: "current" | "blocked" | "ready" | "accepted";
     };
     /** @enum {string} */
     DisplayState: "defined" | "running" | "partial" | "stopped" | "error" | "orphaned";
@@ -3002,6 +3028,11 @@ export interface components {
     };
     UpdateProtectionDefaults: {
       mode: components["schemas"]["UpdateProtectionEffectiveMode"];
+      /**
+       * @description Defaults to review. Omit on PUT to preserve the saved setting.
+       * @enum {string}
+       */
+      reconciliation?: "strict" | "review" | "automatic";
       revision: string;
     };
     /** @enum {string} */
@@ -6144,6 +6175,52 @@ export interface operations {
       404: components["responses"]["ErrorNotFound"];
       409: components["responses"]["ErrorInvalidState"];
       413: components["responses"]["ErrorContentTooLarge"];
+    };
+  };
+  reviewExternalDeployment: {
+    parameters: {
+      path: {
+        stackId: components["parameters"]["StackId"];
+      };
+    };
+    responses: {
+      /** @description Read-only review of the current deployment and saved recovery evidence. */
+      200: {
+        content: {
+          "application/json": components["schemas"]["DeploymentReview"];
+        };
+      };
+      401: components["responses"]["ErrorUnauthorized"];
+      404: components["responses"]["ErrorNotFound"];
+      500: components["responses"]["ErrorInternal"];
+    };
+  };
+  acceptExternalDeployment: {
+    parameters: {
+      path: {
+        stackId: components["parameters"]["StackId"];
+      };
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          revision: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Verified deployment accepted under the stack lock without modifying containers or files. */
+      200: {
+        content: {
+          "application/json": components["schemas"]["DeploymentReview"];
+        };
+      };
+      400: components["responses"]["ErrorValidationFailed"];
+      401: components["responses"]["ErrorUnauthorized"];
+      403: components["responses"]["ErrorInvalidState"];
+      404: components["responses"]["ErrorNotFound"];
+      409: components["responses"]["ErrorConflict"];
+      500: components["responses"]["ErrorInternal"];
     };
   };
   getResolvedConfig: {

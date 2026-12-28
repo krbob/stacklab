@@ -301,6 +301,65 @@ Failure semantics:
 - cancellation, timeout, and durable state-write errors still stop the workflow
   immediately
 
+### Verifying deployments made outside Stacklab
+
+After a CLI deployment, open the stack’s **Backups → Maintenance update
+protection → Review deployment**. Stacklab compares the last verified
+deployment, the resolved Compose model and Docker’s running containers.
+It reports unchanged services, verified replacements, pinned image digests
+and blockers. The review shows changed field names and inline environment
+keys without exposing their values.
+
+**Accept current deployment** records the entire stack as the reference for
+future updates. Stacklab acquires the stack lock, repeats the checks and
+verifies the review revision. It saves the deployment baseline, recovery
+evidence and a `reconcile_deployment` audit event in one transaction. Acceptance
+does not pull images, change files, restart containers or grant permission to
+restore data. A later update still has to prepare its own backups and rollback
+images.
+
+Use **Settings → Updates → External deployment reconciliation** to set the
+host-wide behavior.
+
+| Mode | Behavior |
+| --- | --- |
+| Strict | Requires a deployment through Stacklab to record changes. |
+| Review required (default) | Allows the operator to accept a verified deployment after reviewing the services. |
+| Automatic when verified | Full manual and scheduled updates can accept verified replacements during `verify_before` under the update lock. Service exclusions disable automatic acceptance. |
+
+In review and automatic modes, a selected image-only service with a deployment
+mismatch also waits for verification. Other readiness warnings keep their
+existing behavior. Partial updates never accept a full deployment on behalf of
+excluded services.
+
+Automatic acceptance requires an existing full deployment record, matching
+protection settings, confirmed readiness, stable container identities and
+verified service configuration. The previous resolved model must match or be
+reproducible by undoing just the identified inline environment edits. A change
+to one service can then refresh the shared source reference for unchanged peers
+whose model and running configuration still match. Comments and formatting
+alone do not invalidate recovery evidence.
+
+If a CLI deployment pinned an image by digest in place of a tag, Stacklab
+requires explicit review. It checks the repository, deployed Compose hash with
+only the image substituted, local manifest and running image ID. The tag in
+the file still controls future deployments. Check its local version before a
+deployment with image pulling disabled.
+
+An edited file without a matching deployment, an in-place container change,
+unknown resources, incomplete history or unhealthy services prevent acceptance.
+A changed service set or project definition, multiple replacement replicas,
+and replacements with unsupported resource limits require a full deployment.
+For an in-place change such as `docker update`, restore the expected runtime or
+recreate the affected service after reviewing its configuration.
+
+`GET /api/stacks/{stackId}/deployment-review` is read-only. Only a `ready`
+response includes a revision. Submit that revision to `POST` on the same path.
+A lock conflict, changed settings or stale evidence returns HTTP 409. Refresh
+the review before retrying. The `reconciliation` field of
+`/api/settings/update-protection` accepts `strict`, `review` or `automatic`.
+Older clients that omit the field preserve its current value.
+
 ## REST Endpoints
 
 ## `GET` and `PUT /api/stacks/{stackId}/update-protection`

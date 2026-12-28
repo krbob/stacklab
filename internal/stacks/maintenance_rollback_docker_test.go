@@ -427,7 +427,52 @@ volumes:
 		if err != nil || !eligibility["app"].Eligible || !eligibility["peer"].Eligible {
 			t.Fatalf("full deployment lost unchanged service recovery: %+v %v", eligibility, err)
 		}
+		// A CLI deployment changes only app. The peer must keep its exact
+		// runtime while both receipts move to the new shared Compose source.
+		preview := func(status string) DeploymentReview {
+			t.Helper()
+			review, err := reader.ReviewDeployment(t.Context(), stackID, nil)
+			if err != nil || review.Status != status {
+				t.Fatalf("expected %s: %+v %v", status, review, err)
+			}
+			return review
+		}
+		preview("current")
+		external := strings.Replace(changed, "STACKLAB_TEST_MODE: updated", "STACKLAB_TEST_MODE: external", 1)
+		write("compose.yaml", external)
+		preview("blocked")
+		runCompose("up", "-d", "--pull", "never", "--wait", "--wait-timeout", "30", "app")
+		review := preview("ready")
+		if review.ManualOnly || len(review.Services) != 2 || review.Services[1].Status != "unchanged" || !slices.Equal(review.Services[0].EnvironmentKeys, []string{"STACKLAB_TEST_MODE"}) {
+			t.Fatalf("external review: %+v", review)
+		}
+		request := ReconciliationRequest{Job: store.Job{ID: "reconcile", StackID: stackID, Action: "reconcile_deployment", RequestedBy: "local"}, Revision: review.Revision}
+		write("compose.yaml", external+"# edited after review\n")
+		if _, err := reader.AcceptDeployment(t.Context(), stackID, request); err != ErrReconciliationChanged {
+			t.Fatalf("stale acceptance: %v", err)
+		}
+		write("compose.yaml", external)
+		if _, err := reader.AcceptDeployment(t.Context(), stackID, request); err != nil {
+			t.Fatalf("manual: %v", err)
+		}
+		assertReceipt("manual acceptance")
+		preview("current")
+		write("compose.yaml", changed)
+		runCompose("up", "-d", "--pull", "never", "--wait", "--wait-timeout", "30", "app")
+		auto := ReconciliationRequest{Automatic: true, Job: store.Job{ID: "autojob", Action: "update_stacks", RequestedBy: "scheduler"}}
+		if _, err := reader.AcceptDeployment(t.Context(), stackID, auto); err != nil {
+			t.Fatalf("automatic: %v", err)
+		}
+		assertReceipt("automatic acceptance")
+		eligibility, err = reader.ReviewMaintenanceRollbackEligibility(t.Context(), stackID, nil)
+		if err != nil || !eligibility["app"].Eligible || !eligibility["peer"].Eligible {
+			t.Fatalf("reconciliation lost recovery: %+v %v", eligibility, err)
+		}
+		if runCompose("ps", "-q", "peer") != peerID {
+			t.Fatal("unexpected peer recreation")
+		}
 		docker("update", "--restart", "always", peerID)
+		preview("blocked")
 		if err := reader.RecordDeployBaseline(t.Context(), stackID, "runtime-drift", time.Now()); err != nil {
 			t.Fatal(err)
 		}

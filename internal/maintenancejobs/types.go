@@ -28,6 +28,7 @@ type UpdateRequest struct {
 }
 
 type UpdateRun struct {
+	reconciliations map[string]map[string]string
 	Request         UpdateRequest
 	TargetStackIDs  []string
 	ManagedStackIDs []string

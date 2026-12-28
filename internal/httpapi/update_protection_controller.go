@@ -6,7 +6,9 @@ import (
 	"time"
 
 	"stacklab/internal/auth"
+	"stacklab/internal/jobs"
 	"stacklab/internal/maintenancejobs"
+	"stacklab/internal/stacks"
 )
 
 func (c *maintenanceController) updateProtectionError(w http.ResponseWriter, err error) {
@@ -53,7 +55,7 @@ func (c *maintenanceController) handleUpdateProtectionDefaults(w http.ResponseWr
 		return
 	}
 	now := time.Now().UTC()
-	if err := c.audit.RecordSystemEvent(r.Context(), "update_protection_defaults", "local", "succeeded", now, &now, map[string]any{"mode": defaults.Mode}); err != nil {
+	if err := c.audit.RecordSystemEvent(r.Context(), "update_protection_defaults", "local", "succeeded", now, &now, map[string]any{"mode": defaults.Mode, "reconciliation": defaults.Reconciliation}); err != nil {
 		c.logger.Warn("record update protection defaults audit failed", "err", err)
 	}
 	writeJSON(w, http.StatusOK, defaults)
@@ -103,4 +105,38 @@ func (c *maintenanceController) handleUpdateProtectionBulkApply(w http.ResponseW
 		}
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+func (c *maintenanceController) handleDeploymentReview(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	id := r.PathValue("stackId")
+	var review stacks.DeploymentReview
+	var err error
+	if r.Method == http.MethodPost {
+		if !protectionSameOrigin(w, r) {
+			return
+		}
+		var input struct {
+			Revision string `json:"revision"`
+		}
+		if err := decodeJSON(w, r, &input); err != nil {
+			writeDecodeJSONError(w, err)
+			return
+		}
+		review, err = c.maintenanceJobs.AcceptDeployment(r.Context(), id, input.Revision)
+	} else {
+		review, err = c.maintenanceJobs.ReviewDeployment(r.Context(), id)
+	}
+	switch {
+	case err == nil:
+		writeJSON(w, http.StatusOK, review)
+	case errors.Is(err, stacks.ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "Stack was not found.", nil)
+	case errors.Is(err, jobs.ErrResourceConflict):
+		writeError(w, http.StatusConflict, "stack_locked", "Another operation is using this stack. Review it again when the operation finishes.", nil)
+	case errors.Is(err, stacks.ErrReconciliationChanged):
+		writeError(w, http.StatusConflict, "conflict", "The deployment or protection settings changed. Review the current deployment again.", nil)
+	default:
+		c.updateProtectionError(w, err)
+	}
 }

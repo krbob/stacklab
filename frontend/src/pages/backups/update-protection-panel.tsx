@@ -5,6 +5,7 @@ import { ApiClientError } from '@/lib/api-client'
 import { useApi } from '@/hooks/use-api'
 import { getUpdateProtection, saveUpdateProtection, type BackupDestination, type BackupPlan, type UpdateProtectionMode, type UpdateProtectionPolicy } from '@/lib/backup-api'
 import { BackupPanel, Field, inputClass, primaryClass } from './backup-primitives'
+import { DeploymentReviewPanel } from './deployment-review-panel'
 import { SourceLabel } from './source-label'
 import { dataLossConsentLabel, readinessLabel, recoveryModeLabels, selectedMode } from './update-protection-policy'
 
@@ -20,13 +21,14 @@ export function UpdateProtectionPanel(props: PanelProps) {
   return <BackupPanel title="Maintenance update protection">
     <AsyncState loading={state.loading} error={state.error} hasData={!!state.data} isEmpty={false} emptyMessage=""
       loadingFallback={<p className="text-sm text-[var(--muted)]">Loading settings…</p>} loadingLabel="Loading update protection…" onRetry={state.refetch}>
-      {state.data && <ProtectionForm key={`${state.data.revision}:${state.data.defaults_revision ?? ''}`} {...props} initial={state.data} reloadPolicy={state.refetch} />}
+      {state.data && <ProtectionForm key={`${props.stackId}:${state.data.revision}:${state.data.defaults_revision ?? ''}`} {...props} initial={state.data} reloadPolicy={state.refetch} />}
     </AsyncState>
   </BackupPanel>
 }
 
 function ProtectionForm({ stackId, plans, destinations, refreshPlans, initial, reloadPolicy }: PanelProps & { initial: UpdateProtectionPolicy; reloadPolicy: () => void }) {
-  const [saved, setSaved] = useState(initial)
+  const [localSave, setSaved] = useState(initial)
+  const saved = localSave.revision === initial.revision ? initial : localSave
   const [mode, setMode] = useState<UpdateProtectionMode>(selectedMode(initial))
   const [serviceModes, setServiceModes] = useState(initial.service_modes ?? {})
   const [planId, setPlanId] = useState(initial.backup_plan_id ?? '')
@@ -34,6 +36,7 @@ function ProtectionForm({ stackId, plans, destinations, refreshPlans, initial, r
   const initialPlanChanged = plans.some(plan => plan.id === initial.backup_plan_id && plan.update_backup_fingerprint !== initial.backup_plan_fingerprint)
   const [consent, setConsent] = useState(!!initial.data_loss_consent && !initialPlanChanged)
   const [consentFingerprint, setConsentFingerprint] = useState(initial.backup_plan_fingerprint ?? '')
+  const [reviewPending, setReviewPending] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState(false)
@@ -59,7 +62,7 @@ function ProtectionForm({ stackId, plans, destinations, refreshPlans, initial, r
   function changeScope() { setConsent(false); setConsentFingerprint(''); setSuccess(false) }
 
   async function save() {
-    if (!changed || pending || conflict || invalidData || (planId && !selected)) return
+    if (!changed || pending || reviewPending || conflict || invalidData || (planId && !selected)) return
     setPending(true); setError(''); setSuccess(false)
     try {
       const policy = await saveUpdateProtection(stackId, {
@@ -79,7 +82,9 @@ function ProtectionForm({ stackId, plans, destinations, refreshPlans, initial, r
   }
 
   return <form className="space-y-4 text-sm text-[var(--text)]" onSubmit={event => { event.preventDefault(); void save() }}>
-    <fieldset disabled={pending} className="space-y-4">
+    <DeploymentReviewPanel key={saved.revision} stackId={stackId} disabled={pending || changed || conflict}
+      onPending={setReviewPending} onAccepted={() => { setSuccess(false); reloadPolicy() }} />
+    <fieldset disabled={pending || reviewPending} className="space-y-4">
       <Field label="Recovery after a failed update" hint="Choose previous images alone or include the stored data you explicitly select below.">
         <select className={inputClass} value={mode} onChange={event => { setMode(event.target.value as UpdateProtectionMode); changeScope() }}>
           {Object.entries(recoveryModeLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -142,7 +147,7 @@ function ProtectionForm({ stackId, plans, destinations, refreshPlans, initial, r
     {error && <p role="alert" className="text-[var(--danger)]">{error}</p>}
     {conflict && <button type="button" className="text-[var(--accent)] underline" onClick={reloadPolicy}>Reload current settings</button>}
     <div className="flex items-center gap-3">
-      <button className={primaryClass} type="submit" disabled={!changed || pending || conflict || invalidData || (!!planId && !selected)}>{pending ? 'Saving…' : 'Save update protection'}</button>
+      <button className={primaryClass} type="submit" disabled={!changed || pending || reviewPending || conflict || invalidData || (!!planId && !selected)}>{pending ? 'Saving…' : 'Save update protection'}</button>
       {success && !changed && <span role="status">Saved</span>}
     </div>
   </form>

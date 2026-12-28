@@ -20,37 +20,7 @@ var previousRollbackTag = regexp.MustCompile(`^stacklab\.local/maintenance-rollb
 // Feed its resolved model back to Compose so the hash reflects the actual
 // container environment and the same escaped dollar literals as Compose up.
 func (s *ServiceReader) rollbackConfigHashes(ctx context.Context, baseline MaintenanceHealthBaseline, resolved []byte) (map[string]string, map[string]string, error) {
-	root, err := filepath.Abs(s.cfg.RootDir)
-	if err != nil {
-		return nil, nil, err
-	}
-	paths := stackPaths(root, baseline.stackID)
-	hashes := func(input []byte) (map[string]string, error) {
-		command, args := composeCommand(ctx, paths.RootPath, "-", paths.EnvFilePath)
-		if len(baseline.serviceNames) > 0 {
-			args = append(args, "--profile", "*")
-		}
-		cmd := exec.CommandContext(ctx, command, append(args, "config", "--hash", "*")...)
-		cmd.Dir = paths.RootPath
-		cmd.Stdin = bytes.NewReader(input)
-		out := limitedio.NewBuffer(MaxComposeOutputBytes)
-		cmd.Stdout = out
-		if err := cmd.Run(); err != nil {
-			return nil, err
-		}
-		if err := out.Err(); err != nil {
-			return nil, err
-		}
-		result := map[string]string{}
-		for line := range strings.SplitSeq(out.String(), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) == 2 && validServiceHash.MatchString(fields[1]) {
-				result[fields[0]] = fields[1]
-			}
-		}
-		return result, nil
-	}
-	canonical, err := hashes(resolved)
+	canonical, err := s.composeServiceHashes(ctx, baseline, resolved)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -82,7 +52,7 @@ func (s *ServiceReader) rollbackConfigHashes(ctx context.Context, baseline Maint
 	if err != nil {
 		return canonical, nil, nil
 	}
-	prior, err := hashes(override)
+	prior, err := s.composeServiceHashes(ctx, baseline, override)
 	if err != nil {
 		return canonical, nil, nil
 	}
@@ -92,4 +62,35 @@ func (s *ServiceReader) rollbackConfigHashes(ctx context.Context, baseline Maint
 		}
 	}
 	return canonical, prior, nil
+}
+
+func (s *ServiceReader) composeServiceHashes(ctx context.Context, baseline MaintenanceHealthBaseline, input []byte) (map[string]string, error) {
+	root, err := filepath.Abs(s.cfg.RootDir)
+	if err != nil {
+		return nil, err
+	}
+	paths := stackPaths(root, baseline.stackID)
+	command, args := composeCommand(ctx, paths.RootPath, "-", paths.EnvFilePath)
+	if len(baseline.serviceNames) > 0 {
+		args = append(args, "--profile", "*")
+	}
+	cmd := exec.CommandContext(ctx, command, append(args, "config", "--hash", "*")...)
+	cmd.Dir = paths.RootPath
+	cmd.Stdin = bytes.NewReader(input)
+	out := limitedio.NewBuffer(MaxComposeOutputBytes)
+	cmd.Stdout = out
+	if err := cmd.Run(); err != nil {
+		return nil, err
+	}
+	if err := out.Err(); err != nil {
+		return nil, err
+	}
+	result := map[string]string{}
+	for line := range strings.SplitSeq(out.String(), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && validServiceHash.MatchString(fields[1]) {
+			result[fields[0]] = fields[1]
+		}
+	}
+	return result, nil
 }

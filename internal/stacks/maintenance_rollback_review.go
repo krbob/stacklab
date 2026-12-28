@@ -12,14 +12,16 @@ import (
 // MaintenanceRollbackEligibility is a current observation, not an authorization
 // to skip preparation. Preparation repeats these checks against its own baseline.
 type MaintenanceRollbackEligibility struct {
-	Eligible bool
-	Reasons  []string
+	ConfigurationDriftOnly bool
+	Eligible               bool
+	Reasons                []string
 }
 
 type rollbackEligibilityReview struct {
 	services  []string
 	canonical map[string]string
 	reasons   map[string][]string
+	drifted   []string
 	summary   string
 }
 
@@ -41,7 +43,7 @@ func (s *ServiceReader) ReviewMaintenanceRollbackEligibility(ctx context.Context
 		return nil, err
 	}
 	for name := range baseline.targets {
-		result[name] = MaintenanceRollbackEligibility{Eligible: slices.Contains(review.services, name), Reasons: slices.Clone(review.reasons[name])}
+		result[name] = MaintenanceRollbackEligibility{ConfigurationDriftOnly: slices.Contains(review.drifted, name), Eligible: slices.Contains(review.services, name), Reasons: slices.Clone(review.reasons[name])}
 	}
 	return result, nil
 }
@@ -66,7 +68,7 @@ func (s *ServiceReader) reviewMaintenanceRollbackBaseline(ctx context.Context, b
 // ineligible services, while a data group requires every protected original.
 func evaluateRollbackEligibility(baseline MaintenanceHealthBaseline, selected []string, canonical, prior map[string]string, hashErr error) rollbackEligibilityReview {
 	review := rollbackEligibilityReview{canonical: canonical, reasons: map[string][]string{}}
-	var skipped, drifted, unverifiable []string
+	var skipped, unverifiable []string
 	for _, name := range slices.Sorted(maps.Keys(baseline.targets)) {
 		if selected != nil && !slices.Contains(selected, name) {
 			continue
@@ -98,7 +100,7 @@ func evaluateRollbackEligibility(baseline MaintenanceHealthBaseline, selected []
 		case hashErr != nil || !validServiceHash.MatchString(health.configHash) || canonical[name] == "" || target.externalDefinitions:
 			unverifiable = append(unverifiable, name)
 		case health.resourceDrift || (health.configHash != canonical[name] && health.configHash != prior[name]):
-			drifted = append(drifted, name)
+			review.drifted = append(review.drifted, name)
 		default:
 			review.services = append(review.services, name)
 		}
@@ -106,8 +108,8 @@ func evaluateRollbackEligibility(baseline MaintenanceHealthBaseline, selected []
 	if len(skipped) > 0 {
 		review.summary = "No verified uniform running image for " + strings.Join(skipped, ", ") + ". "
 	}
-	if len(drifted) > 0 {
-		review.summary += "Working Compose configuration differs from the deployed configuration for " + strings.Join(drifted, ", ") + ". These services are excluded from image rollback. "
+	if len(review.drifted) > 0 {
+		review.summary += "Working Compose configuration differs from the deployed configuration for " + strings.Join(review.drifted, ", ") + ". These services are excluded from image rollback. "
 	}
 	if len(unverifiable) > 0 {
 		review.summary += "Could not verify the deployed Compose configuration for " + strings.Join(unverifiable, ", ") + ". These services are excluded from image rollback. "

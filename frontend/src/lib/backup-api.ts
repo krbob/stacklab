@@ -45,6 +45,11 @@ export const setBackupCoverageIgnored = (input: components['schemas']['BackupCov
   request<void>(`${base}/coverage`, { ...post(input), method: 'PUT' })
 export const getStackBackups = (stackId: string, signal?: AbortSignal) =>
   request<components['schemas']['BackupCoverageResponse']>(`/api/stacks/${encode(stackId)}/backups`, { signal })
+export type DeploymentReview = components['schemas']['DeploymentReview']
+export const reviewDeployment = (stackId: string) =>
+  request<DeploymentReview>(`/api/stacks/${encode(stackId)}/deployment-review`)
+export const acceptDeployment = (stackId: string, revision: string) =>
+  request<DeploymentReview>(`/api/stacks/${encode(stackId)}/deployment-review`, post({ revision }))
 export type UpdateProtectionPolicySummary = components['schemas']['UpdateProtectionPolicy']
 export type UpdateProtectionPolicy = UpdateProtectionPolicySummary & { revision: string }
 export type UpdateProtectionMode = components['schemas']['UpdateProtectionMode']
