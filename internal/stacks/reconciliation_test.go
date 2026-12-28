@@ -54,7 +54,19 @@ func TestReconciliationRejectsRuntimeChanges(t *testing.T) {
 	if why := check(raw); why != "" {
 		t.Fatal(why)
 	}
-	for _, edit := range [][2]string{{"private-value", "changed"}, {"unless-stopped", "always"}, {"/original", "/unrelated"}, {`"RW":true`, `"RW":false`}, {"front", "different"}, {"web", "other"}, {`"HostConfig":{`, `"HostConfig":{"Memory":1024,`}, {`"HostConfig":{`, `"HostConfig":{"Privileged":true,`}} {
+	for _, value := range []string{"null", "false"} {
+		withOOM := strings.Replace(raw, `"HostConfig":{`, `"HostConfig":{"OomKillDisable":`+value+",", 1)
+		if why := check(withOOM); why != "" {
+			t.Errorf("OomKillDisable=%s: unexpected result %q", value, why)
+		}
+	}
+	for _, edit := range [][2]string{
+		{"private-value", "changed"}, {"unless-stopped", "always"}, {"/original", "/unrelated"},
+		{`"RW":true`, `"RW":false`}, {"front", "different"}, {"web", "other"},
+		{`"HostConfig":{`, `"HostConfig":{"Memory":1024,`},
+		{`"HostConfig":{`, `"HostConfig":{"OomKillDisable":true,`},
+		{`"HostConfig":{`, `"HostConfig":{"Privileged":true,`},
+	} {
 		if why := check(strings.Replace(raw, edit[0], edit[1], 1)); why == "" || strings.Contains(why, "private-value") {
 			t.Fatalf("unexpected result for %q: %q", edit[0], why)
 		}

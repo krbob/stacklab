@@ -109,7 +109,7 @@ type inspectedDeployment struct {
 		MemoryReservation, MemorySwap, KernelMemory int64
 		CpusetCpus, CpusetMems                      string
 		PidsLimit, MemorySwappiness                 *int64
-		OomKillDisable                              *bool
+		OomKillDisable                              bool
 	}
 	Mounts []struct {
 		Type, Source, Destination, Name string
@@ -177,7 +177,7 @@ func (c inspectedDeployment) mismatch(name string, t maintenanceHealthTarget, sv
 	h := c.HostConfig
 	if h.CpuShares != 0 || h.CpuPeriod != 0 || h.CpuQuota != 0 || h.CpuRealtimePeriod != 0 || h.CpuRealtimeRuntime != 0 || h.NanoCpus != 0 ||
 		h.CpusetCpus != "" || h.CpusetMems != "" || h.BlkioWeight != 0 || h.Memory != 0 || h.MemoryReservation != 0 || h.MemorySwap != 0 ||
-		h.KernelMemory != 0 || h.PidsLimit != nil || h.MemorySwappiness != nil || h.OomKillDisable != nil {
+		h.KernelMemory != 0 || h.PidsLimit != nil || h.MemorySwappiness != nil || h.OomKillDisable {
 		return "Container resource limits require a full deployment."
 	}
 	restart, retries, _ := strings.Cut(svc.Restart, ":")
