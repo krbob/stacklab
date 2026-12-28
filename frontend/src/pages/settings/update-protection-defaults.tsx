@@ -23,13 +23,16 @@ export function UpdateProtectionDefaultsSection() {
 function DefaultForm({ initial, reload }: { initial: UpdateProtectionDefaults; reload: () => void }) {
   const [saved, setSaved] = useState(initial)
   const [mode, setMode] = useState(initial.mode)
+  const [reconciliation, setReconciliation] = useState(initial.reconciliation ?? 'review')
+  const changed = mode !== saved.mode || reconciliation !== (saved.reconciliation ?? 'review')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [conflict, setConflict] = useState(false)
   const [success, setSuccess] = useState(false)
   async function save() {
+    if (!changed || pending || conflict) return
     setPending(true); setError(''); setSuccess(false)
-    try { setSaved(await saveUpdateProtectionDefaults({ revision: saved.revision, mode })); setSuccess(true) }
+    try { setSaved(await saveUpdateProtectionDefaults({ revision: saved.revision, mode, reconciliation })); setSuccess(true) }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save recovery default.'); setConflict(cause instanceof ApiClientError && cause.status === 409) }
     finally { setPending(false) }
   }
@@ -41,9 +44,22 @@ function DefaultForm({ initial, reload }: { initial: UpdateProtectionDefaults; r
     </Field>
     {mode === 'image_and_data' && <p className="text-sm text-[var(--warning)]">Each stack still needs a reviewed backup plan, selected data and explicit permission to lose writes. Updates are blocked until those requirements are met. This default does not grant that permission.</p>}
     {mode === 'image' && <p className="text-xs text-[var(--muted)]">The previous image must be compatible with current data. Choose data recovery separately for applications that change their stored data during upgrades.</p>}
+    <Field label="External deployment reconciliation" hint="Applies to all stacks. Reconciliation updates deployment records without pulling images or restarting containers.">
+      <select className={inputClass} disabled={pending} value={reconciliation}
+        onChange={event => { setReconciliation(event.target.value as typeof reconciliation); setSuccess(false) }}>
+        <option value="strict">Strict</option>
+        <option value="review">Review required</option>
+        <option value="automatic">Automatic when verified</option>
+      </select>
+    </Field>
+    <p className="text-sm text-[var(--muted)]">
+      {reconciliation === 'strict' && 'Use Deploy in Stacklab to record changes made outside Stacklab.'}
+      {reconciliation === 'review' && 'Review and accept verified changes from the Backups tab of each stack.'}
+      {reconciliation === 'automatic' && 'During full updates, accept verified replacements and unchanged services together. Image digest overrides and other changes that need approval still require review.'}
+    </p>
     {error && <p role="alert" className="text-sm text-[var(--danger)]">{error}</p>}
     {conflict && <button type="button" className="text-sm text-[var(--accent)] underline" onClick={reload}>Reload current default</button>}
-    <div className="flex items-center gap-3"><button className={primaryClass} disabled={pending || conflict || mode === saved.mode}>{pending ? 'Saving…' : 'Save recovery default'}</button>
-      {success && mode === saved.mode && <span role="status" className="text-sm text-[var(--text)]">Saved</span>}</div>
+    <div className="flex items-center gap-3"><button className={primaryClass} disabled={pending || conflict || !changed}>{pending ? 'Saving…' : 'Save recovery default'}</button>
+      {success && !changed && <span role="status" className="text-sm text-[var(--text)]">Saved</span>}</div>
   </form>
 }

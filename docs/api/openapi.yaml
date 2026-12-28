@@ -2510,6 +2510,46 @@ paths:
         '401': {$ref: '#/components/responses/ErrorUnauthorized'}
         '403': {$ref: '#/components/responses/ErrorInvalidState'}
         '500': {$ref: '#/components/responses/ErrorInternal'}
+  /stacks/{stackId}/deployment-review:
+    parameters:
+      - $ref: '#/components/parameters/StackId'
+    get:
+      tags: [Maintenance]
+      operationId: reviewExternalDeployment
+      responses:
+        '200':
+          description: Read-only review of the current deployment and saved recovery evidence.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeploymentReview'}
+        '401': {$ref: '#/components/responses/ErrorUnauthorized'}
+        '404': {$ref: '#/components/responses/ErrorNotFound'}
+        '500': {$ref: '#/components/responses/ErrorInternal'}
+    post:
+      tags: [Maintenance]
+      operationId: acceptExternalDeployment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision]
+              properties:
+                revision: {type: string, pattern: '^[a-f0-9]{64}$'}
+      responses:
+        '200':
+          description: Verified deployment accepted under the stack lock without modifying containers or files.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DeploymentReview'}
+        '400': {$ref: '#/components/responses/ErrorValidationFailed'}
+        '401': {$ref: '#/components/responses/ErrorUnauthorized'}
+        '403': {$ref: '#/components/responses/ErrorInvalidState'}
+        '404': {$ref: '#/components/responses/ErrorNotFound'}
+        '409': {$ref: '#/components/responses/ErrorConflict'}
+        '500': {$ref: '#/components/responses/ErrorInternal'}
   /stacks/{stackId}/update-protection:
     parameters:
       - $ref: '#/components/parameters/StackId'
@@ -7261,6 +7301,30 @@ components:
       properties:
         revision: {type: string}
         mode: {$ref: '#/components/schemas/UpdateProtectionEffectiveMode'}
+        reconciliation:
+          type: string
+          enum: [strict, review, automatic]
+          description: Defaults to review. Omit on PUT to preserve the saved setting.
+    DeploymentReview:
+      type: object
+      required: [status, services, manual_only]
+      properties:
+        status: {type: string, enum: [current, blocked, ready, accepted]}
+        reason: {type: string}
+        manual_only: {type: boolean}
+        revision: {type: string, description: Opaque snapshot identity provided only when ready.}
+        services:
+          type: array
+          items:
+            type: object
+            required: [name, status]
+            properties:
+              name: {type: string}
+              status: {type: string, enum: [unchanged, recreated, digest, blocked]}
+              environment_keys: {type: array, items: {type: string}}
+              changed_fields: {type: array, items: {type: string}}
+              digest: {type: string}
+              reason: {type: string}
     UpdateProtectionBulkPreviewRequest:
       type: object
       additionalProperties: false

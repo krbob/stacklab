@@ -22,6 +22,8 @@ type maintenanceController struct {
 }
 
 func (c *maintenanceController) registerRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/stacks/{stackId}/deployment-review", c.withAuth(c.handleDeploymentReview))
+	mux.HandleFunc("POST /api/stacks/{stackId}/deployment-review", c.withAuth(c.handleDeploymentReview))
 	mux.HandleFunc("GET /api/stacks/{stackId}/update-protection", c.withAuth(c.handleUpdateProtection))
 	mux.HandleFunc("PUT /api/stacks/{stackId}/update-protection", c.withAuth(c.handleUpdateProtection))
 	mux.HandleFunc("GET /api/settings/update-protection", c.withAuth(c.handleUpdateProtectionDefaults))

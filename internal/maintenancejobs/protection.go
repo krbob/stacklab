@@ -35,7 +35,7 @@ func (s *Service) ConfigureUpdateProtection(backups preUpdateBackups) {
 
 // The stored workflow freezes the selected plan, sources, and image policy
 // for this job. A subsequent policy edit applies to the next update.
-func (s *Service) protectUpdateWorkflow(ctx context.Context, steps []store.JobWorkflowStep) ([]store.JobWorkflowStep, error) {
+func (s *Service) protectUpdateWorkflow(ctx context.Context, steps []store.JobWorkflowStep, reconciliations map[string]map[string]string) ([]store.JobWorkflowStep, error) {
 	var policy UpdateProtectionPolicy
 	var selection store.JobWorkflowStep
 	var rollbackEnabled, backupEnabled bool
@@ -48,7 +48,23 @@ func (s *Service) protectUpdateWorkflow(ctx context.Context, steps []store.JobWo
 			if err != nil {
 				return nil, err
 			}
+			// Only configuration drift may be deferred to the locked verify_before
+			// step. Selection-specific constraints are still evaluated below.
+			automatic := policy.reconciliation == ReconciliationAutomatic && policy.driftOnly && step.TargetServiceNames == nil && policy.AutoRollback
+			if automatic {
+				reconciliations[step.TargetStackID] = policy.reconciliationGuards(step.TargetStackID)
+				policy.BlockedReasons = nil
+			}
 			selection, rollbackEnabled, backupEnabled = selectUpdateProtection(policy, step)
+			if !automatic && policy.reconciliation != ReconciliationStrict && selection.ProtectionBlockedReason == "" {
+				// Do not silently skip a selected image-only service with drift.
+				for _, svc := range policy.EffectiveServices {
+					if svc.configurationDrift && slices.Contains(selection.RollbackServiceNames, svc.Name) {
+						selection.ProtectionBlockedReason = "Review the external deployment in Backups before updating " + svc.Name + "."
+						break
+					}
+				}
+			}
 			step.ProtectionBlockedReason = selection.ProtectionBlockedReason
 			protected = append(protected, step)
 			if backupEnabled {

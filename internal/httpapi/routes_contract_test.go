@@ -101,6 +101,8 @@ func domainRouteContract() []domainRoute {
 		{http.MethodPost, "/api/git/workspace/reconcile/discard", "POST /api/git/workspace/reconcile/discard"},
 		{http.MethodPost, "/api/git/workspace/reconcile/apply", "POST /api/git/workspace/reconcile/apply"},
 		{http.MethodPost, "/api/maintenance/update-stacks", "POST /api/maintenance/update-stacks"},
+		{http.MethodGet, "/api/stacks/demo/deployment-review", "GET /api/stacks/{stackId}/deployment-review"},
+		{http.MethodPost, "/api/stacks/demo/deployment-review", "POST /api/stacks/{stackId}/deployment-review"},
 		{http.MethodGet, "/api/stacks/demo/update-protection", "GET /api/stacks/{stackId}/update-protection"},
 		{http.MethodPut, "/api/stacks/demo/update-protection", "PUT /api/stacks/{stackId}/update-protection"},
 		{http.MethodGet, "/api/settings/update-protection", "GET /api/settings/update-protection"},
@@ -168,8 +170,8 @@ func TestHandlerRegistersDomainRouteContract(t *testing.T) {
 	handler.registerRoutes()
 	routes := domainRouteContract()
 
-	if len(routes) != 139 {
-		t.Fatalf("route contract contains %d operations, want 139", len(routes))
+	if len(routes) != 141 {
+		t.Fatalf("route contract contains %d operations, want 141", len(routes))
 	}
 	for _, route := range routes {
 		route := route
@@ -310,8 +312,8 @@ func TestDomainRoutesPreserveAuthenticationPolicy(t *testing.T) {
 			t.Errorf("protected route %s returned %d, want %d", route.pattern, response.Code, http.StatusUnauthorized)
 		}
 	}
-	if protectedCount != 131 {
-		t.Fatalf("protected route count = %d, want 131", protectedCount)
+	if protectedCount != 133 {
+		t.Fatalf("protected route count = %d, want 133", protectedCount)
 	}
 }
 

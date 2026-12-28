@@ -279,7 +279,8 @@ func (s *Service) StartUpdate(ctx context.Context, request UpdateRequest, reques
 	if err != nil {
 		return store.Job{}, UpdateRun{}, err
 	}
-	workflow, err = s.protectUpdateWorkflow(ctx, workflow)
+	reconciliations := map[string]map[string]string{}
+	workflow, err = s.protectUpdateWorkflow(ctx, workflow, reconciliations)
 	if err != nil {
 		return store.Job{}, UpdateRun{}, err
 	}
@@ -310,6 +311,7 @@ func (s *Service) StartUpdate(ctx context.Context, request UpdateRequest, reques
 	}
 
 	return job, UpdateRun{
+		reconciliations: reconciliations,
 		Request:         request,
 		TargetStackIDs:  append([]string(nil), targetStackIDs...),
 		ManagedStackIDs: append([]string(nil), managedStackIDs...),
@@ -759,6 +761,12 @@ func (s *Service) runUpdateWorkflowStep(ctx context.Context, job store.Job, step
 	case "verify_before":
 		if step.ProtectionBlockedReason != "" {
 			return "", fmt.Errorf("update protection requires attention: %s", step.ProtectionBlockedReason)
+		}
+		if guards, ok := run.reconciliations[step.TargetStackID]; ok {
+			if err := s.autoReconcile(ctx, job, step.TargetStackID, guards); err != nil {
+				return "", err
+			}
+			_ = s.jobs.PublishEvent(ctx, job, "job_log", "Verified and accepted the external deployment for "+step.TargetStackID+".", "", stepRef)
 		}
 		baseline, output, err := s.stackReader.CaptureMaintenanceHealth(ctx, step.TargetStackID, step.TargetServiceNames)
 		if err == nil {

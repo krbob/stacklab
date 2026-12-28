@@ -57,6 +57,7 @@ type maintenanceHealthTarget struct {
 type maintenanceServiceHealth struct {
 	runtime         runtimeDigests
 	containerIDs    string
+	singleID        string
 	summary         string
 	ready           bool
 	starting        bool
@@ -297,7 +298,11 @@ func waitForMaintenanceHealth(ctx context.Context, baseline MaintenanceHealthBas
 }
 
 func observeMaintenanceHealth(ctx context.Context, project string, targets map[string]maintenanceHealthTarget, before map[string]maintenanceServiceHealth) (map[string]maintenanceServiceHealth, error) {
-	byService, err := inspectMaintenanceTargets(ctx, project, targets)
+	return observeDeploymentHealth(ctx, project, targets, before, false)
+}
+
+func observeDeploymentHealth(ctx context.Context, project string, targets map[string]maintenanceHealthTarget, before map[string]maintenanceServiceHealth, requireFullProject bool) (map[string]maintenanceServiceHealth, error) {
+	byService, err := inspectProjectTargets(ctx, project, targets, requireFullProject)
 	if err != nil {
 		return nil, err
 	}
@@ -314,6 +319,10 @@ func observeMaintenanceHealth(ctx context.Context, project string, targets map[s
 }
 
 func inspectMaintenanceTargets(ctx context.Context, project string, targets map[string]maintenanceHealthTarget) (map[string][]dockerInspectContainer, error) {
+	return inspectProjectTargets(ctx, project, targets, false)
+}
+
+func inspectProjectTargets(ctx context.Context, project string, targets map[string]maintenanceHealthTarget, requireFullProject bool) (map[string][]dockerInspectContainer, error) {
 	ps := exec.CommandContext(ctx, "docker", "ps", "-a", "--filter", "label=com.docker.compose.project="+project, "--format", `{{.ID}} {{.Label "com.docker.compose.service"}} {{.Label "com.docker.compose.oneoff"}}`)
 	output, err := ps.Output()
 	if err != nil {
@@ -327,6 +336,9 @@ func inspectMaintenanceTargets(ctx context.Context, project string, targets map[
 			continue
 		}
 		_, targeted := targets[fields[1]]
+		if requireFullProject && !targeted {
+			return nil, errors.New("unexpected container in Compose project")
+		}
 		if targeted && (len(fields) < 3 || !strings.EqualFold(fields[2], "true")) {
 			ids = append(ids, fields[0])
 		}
@@ -395,6 +407,9 @@ func assessMaintenanceService(target maintenanceHealthTarget, containers []docke
 	}
 	health := maintenanceServiceHealth{ready: true, containerCount: len(containers)}
 	health.runtime, health.containerIDs = maintenanceRuntimeFingerprint(containers)
+	if len(containers) == 1 {
+		health.singleID = containers[0].ID
+	}
 	if len(containers) > 0 {
 		health.imageID = containers[0].Image
 		health.imageRef = containers[0].Config.Image

@@ -29,6 +29,9 @@ const (
 // The legacy fields remain writable. Mode is authoritative when present;
 // AutoRollback on responses is a compatibility projection of effective modes.
 type UpdateProtectionPolicy struct {
+	reconciliation        string
+	driftOnly             bool
+	policyBlocked         bool
 	Revision              string                         `json:"revision,omitempty"`
 	AutoRollback          bool                           `json:"auto_rollback"`
 	BackupPlanID          string                         `json:"backup_plan_id,omitempty"`
@@ -47,10 +50,11 @@ type UpdateProtectionPolicy struct {
 }
 
 type UpdateProtectionService struct {
-	Name           string   `json:"name"`
-	Mode           string   `json:"mode"`
-	Readiness      string   `json:"readiness"`
-	BlockedReasons []string `json:"blocked_reasons"`
+	configurationDrift bool
+	Name               string   `json:"name"`
+	Mode               string   `json:"mode"`
+	Readiness          string   `json:"readiness"`
+	BlockedReasons     []string `json:"blocked_reasons"`
 }
 
 type UpdateProtectionRecoveryGroup struct {
@@ -61,8 +65,9 @@ type UpdateProtectionRecoveryGroup struct {
 }
 
 type UpdateProtectionDefaults struct {
-	Revision string `json:"revision,omitempty"`
-	Mode     string `json:"mode"`
+	Reconciliation string `json:"reconciliation,omitempty"`
+	Revision       string `json:"revision,omitempty"`
+	Mode           string `json:"mode"`
 }
 
 type updateRecoveryValidator interface {
@@ -102,7 +107,7 @@ func (s *Service) requireProtectionDefinition(ctx context.Context, stackID strin
 
 func (s *Service) GetUpdateProtectionDefaults(ctx context.Context) (UpdateProtectionDefaults, error) {
 	value, revision, err := s.jobs.Store().AppSettingWithRevision(ctx, updateProtectionDefaultsKey)
-	defaults := UpdateProtectionDefaults{Revision: visibleProtectionRevision(revision), Mode: ProtectionOff}
+	defaults := UpdateProtectionDefaults{Revision: visibleProtectionRevision(revision), Mode: ProtectionOff, Reconciliation: ReconciliationReview}
 	if err != nil {
 		return defaults, err
 	}
@@ -112,7 +117,7 @@ func (s *Service) GetUpdateProtectionDefaults(ctx context.Context) (UpdateProtec
 		}
 		defaults.Revision = visibleProtectionRevision(revision)
 	}
-	if !validProtectionMode(defaults.Mode, false) {
+	if !validProtectionMode(defaults.Mode, false) || !validReconciliation(defaults.Reconciliation) {
 		return defaults, fmt.Errorf("%w: unsupported default mode", ErrInvalidUpdateProtection)
 	}
 	return defaults, nil
@@ -125,10 +130,17 @@ func (s *Service) SetUpdateProtectionDefaults(ctx context.Context, defaults Upda
 	if defaults.Revision == "" {
 		return defaults, fmt.Errorf("%w: review the current defaults revision", ErrInvalidUpdateProtection)
 	}
-	_, revision, err := s.jobs.Store().AppSettingWithRevision(ctx, updateProtectionDefaultsKey)
+	current, err := s.GetUpdateProtectionDefaults(ctx)
 	if err != nil {
 		return defaults, err
 	}
+	if defaults.Reconciliation == "" {
+		defaults.Reconciliation = current.Reconciliation
+	}
+	if !validReconciliation(defaults.Reconciliation) {
+		return defaults, fmt.Errorf("%w: unsupported reconciliation mode", ErrInvalidUpdateProtection)
+	}
+	revision := rawRevision(current.Revision)
 	if defaults.Revision != visibleProtectionRevision(revision) {
 		return defaults, ErrUpdateProtectionChanged
 	}
@@ -213,6 +225,8 @@ func clearEffectiveProtection(policy UpdateProtectionPolicy) UpdateProtectionPol
 }
 
 func (s *Service) resolveUpdateProtection(ctx context.Context, detail stacks.StackDetail, policy UpdateProtectionPolicy, defaults UpdateProtectionDefaults) UpdateProtectionPolicy {
+	policy.driftOnly = false
+	policy.reconciliation = defaults.Reconciliation
 	policy.DefaultsRevision = defaults.Revision
 	policy.DefaultsMode = defaults.Mode
 	policy.EffectiveMode = policy.Mode
@@ -269,6 +283,7 @@ func (s *Service) resolveUpdateProtection(ctx context.Context, detail stacks.Sta
 			}
 		}
 	}
+	policy.policyBlocked = len(policy.BlockedReasons) > 0
 	s.reviewProtectionOriginals(ctx, detail.ID, &policy, protectedServices)
 	slices.Sort(policy.BlockedReasons)
 	return policy
@@ -280,12 +295,19 @@ func (s *Service) reviewProtectionOriginals(ctx context.Context, stackID string,
 		return
 	}
 	review, err := reviewer.ReviewMaintenanceRollbackEligibility(ctx, stackID, names)
+	drift, other := false, err != nil || policy.policyBlocked
 	for i := range policy.EffectiveServices {
 		service := &policy.EffectiveServices[i]
 		if service.Mode != ProtectionImage && service.Mode != ProtectionImageAndData {
 			continue
 		}
 		observation, found := review[service.Name]
+		service.configurationDrift = observation.ConfigurationDriftOnly
+		if observation.ConfigurationDriftOnly {
+			drift = true
+		} else if !found || !observation.Eligible {
+			other = true
+		}
 		reasons := slices.Clone(observation.Reasons)
 		if err != nil || !found {
 			reasons = []string{"Current image recovery eligibility could not be verified; review readiness and the deployed Compose configuration."}
@@ -302,6 +324,7 @@ func (s *Service) reviewProtectionOriginals(ctx context.Context, stackID string,
 			}
 		}
 	}
+	policy.driftOnly = drift && !other
 }
 
 func serviceReadiness(detail stacks.StackDetail, name string) string {

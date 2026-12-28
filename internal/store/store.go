@@ -1101,6 +1101,10 @@ func (s *Store) LatestJobEvent(ctx context.Context, jobID string) (JobEvent, boo
 }
 
 func (s *Store) CreateAuditEntry(ctx context.Context, entry AuditEntry) error {
+	return createAuditEntry(ctx, s.db, entry)
+}
+
+func createAuditEntry(ctx context.Context, db sqlExecutor, entry AuditEntry) error {
 	var finishedAt sql.NullString
 	if entry.FinishedAt != nil {
 		finishedAt = sql.NullString{String: entry.FinishedAt.UTC().Format(time.RFC3339Nano), Valid: true}
@@ -1111,7 +1115,7 @@ func (s *Store) CreateAuditEntry(ctx context.Context, entry AuditEntry) error {
 		durationMS = sql.NullInt64{Int64: int64(*entry.DurationMS), Valid: true}
 	}
 
-	_, err := s.db.ExecContext(
+	_, err := db.ExecContext(
 		ctx,
 		`INSERT INTO audit_entries (id, stack_id, job_id, action, requested_by, requested_at, finished_at, result, duration_ms, target_type, target_id, detail_json)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1694,7 +1698,11 @@ func (s *Store) ListImageUpdateStatus(ctx context.Context) ([]ImageUpdateStatus,
 // --- Stack deploy baselines ---
 
 func (s *Store) UpsertStackDeployBaseline(ctx context.Context, baseline StackDeployBaseline) error {
-	_, err := s.db.ExecContext(
+	return upsertStackDeployBaseline(ctx, s.db, baseline)
+}
+
+func upsertStackDeployBaseline(ctx context.Context, db sqlExecutor, baseline StackDeployBaseline) error {
+	_, err := db.ExecContext(
 		ctx,
 		`INSERT INTO stack_deploy_baselines (
 		   stack_id, compose_sha256, env_sha256, compose_yaml, env, env_exists, last_deployed_at, last_job_id

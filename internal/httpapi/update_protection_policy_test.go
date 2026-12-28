@@ -27,7 +27,8 @@ func TestUpdateProtectionDefaultsAndBulkEndpointsRequireReviewAndPreserveCAS(t *
 	}
 	const defaultsPath = "/api/settings/update-protection"
 	const stackPath = "/api/stacks/demo/update-protection"
-	for _, route := range []struct{ method, path string }{{http.MethodGet, defaultsPath}, {http.MethodPut, defaultsPath}, {http.MethodPost, defaultsPath + "/bulk-preview"}, {http.MethodPost, defaultsPath + "/bulk-apply"}} {
+	const reviewPath = "/api/stacks/demo/deployment-review"
+	for _, route := range []struct{ method, path string }{{http.MethodGet, reviewPath}, {http.MethodPost, reviewPath}, {http.MethodGet, defaultsPath}, {http.MethodPut, defaultsPath}, {http.MethodPost, defaultsPath + "/bulk-preview"}, {http.MethodPost, defaultsPath + "/bulk-apply"}} {
 		if response := performInternalJSONRequest(t, served, route.method, route.path, map[string]any{}, nil); response.Code != http.StatusUnauthorized {
 			t.Fatalf("unauthenticated %s %s: %d", route.method, route.path, response.Code)
 		}
@@ -48,11 +49,20 @@ func TestUpdateProtectionDefaultsAndBulkEndpointsRequireReviewAndPreserveCAS(t *
 	}
 	var defaults maintenancejobs.UpdateProtectionDefaults
 	decodeInternalResponse(t, performInternalJSONRequest(t, served, http.MethodGet, defaultsPath, nil, cookies), &defaults)
-	if defaults.Mode != "off" || defaults.Revision == "" {
+	if defaults.Mode != "off" || defaults.Revision == "" || defaults.Reconciliation != "review" {
 		t.Fatalf("defaults %+v", defaults)
 	}
 	if response := performInternalJSONRequest(t, served, http.MethodPut, defaultsPath, map[string]any{"mode": "image"}, cookies); response.Code != http.StatusBadRequest {
 		t.Fatalf("unreviewed defaults: %d", response.Code)
+	}
+	if res := performInternalJSONRequest(t, served, http.MethodGet, reviewPath, nil, cookies); res.Code != http.StatusOK || !strings.Contains(res.Body.String(), `"status":"blocked"`) || res.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("missing baseline: %d %s", res.Code, res.Body.String())
+	}
+	if res := performInternalJSONRequest(t, served, http.MethodPost, reviewPath, map[string]string{}, cookies); res.Code != http.StatusBadRequest {
+		t.Fatalf("missing review: %d", res.Code)
+	}
+	if res := performInternalJSONRequest(t, served, http.MethodPost, reviewPath, map[string]string{"revision": strings.Repeat("a", 64)}, cookies); res.Code != http.StatusConflict {
+		t.Fatalf("invalid review: %d %s", res.Code, res.Body.String())
 	}
 	defaults.Mode = "image"
 	response := performInternalJSONRequest(t, served, http.MethodPut, defaultsPath, defaults, cookies)

@@ -752,10 +752,25 @@ func (s *ServiceReader) RecordDeployBaseline(ctx context.Context, stackID, jobID
 	if err := s.validateStackRoot(stackID, false); err != nil {
 		return err
 	}
+	baseline, err := s.deploymentFiles(stackID, jobID, deployedAt)
+	if err != nil {
+		return err
+	}
+	err = s.store.UpsertStackDeployBaseline(ctx, baseline)
+	if err != nil {
+		return err
+	}
+	if _, err := s.recordMaintenanceConfiguration(ctx, stackID, nil, true); err != nil && s.logger != nil {
+		s.logger.Warn("could not record verified deployed configuration", "stack", stackID)
+	}
+	return nil
+}
+
+func (s *ServiceReader) deploymentFiles(stackID, jobID string, deployedAt time.Time) (store.StackDeployBaseline, error) {
 	paths := stackPaths(s.cfg.RootDir, stackID)
 	composeBytes, err := limitedio.ReadFile(paths.ComposeFilePath, MaxDefinitionFileBytes)
 	if err != nil {
-		return fmt.Errorf("read compose file for deploy baseline: %w", err)
+		return store.StackDeployBaseline{}, fmt.Errorf("read compose file for deploy baseline: %w", err)
 	}
 	env := ""
 	envExists := false
@@ -763,9 +778,9 @@ func (s *ServiceReader) RecordDeployBaseline(ctx context.Context, stackID, jobID
 		env = string(envBytes)
 		envExists = true
 	} else if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("read env file for deploy baseline: %w", err)
+		return store.StackDeployBaseline{}, fmt.Errorf("read env file for deploy baseline: %w", err)
 	}
-	err = s.store.UpsertStackDeployBaseline(ctx, store.StackDeployBaseline{
+	return store.StackDeployBaseline{
 		StackID:        stackID,
 		ComposeSHA256:  contentSHA256(string(composeBytes)),
 		EnvSHA256:      contentSHA256(env),
@@ -774,14 +789,7 @@ func (s *ServiceReader) RecordDeployBaseline(ctx context.Context, stackID, jobID
 		EnvExists:      envExists,
 		LastDeployedAt: deployedAt.UTC(),
 		LastJobID:      jobID,
-	})
-	if err != nil {
-		return err
-	}
-	if _, err := s.recordMaintenanceConfiguration(ctx, stackID, nil, true); err != nil && s.logger != nil {
-		s.logger.Warn("could not record verified deployed configuration", "stack", stackID)
-	}
-	return nil
+	}, nil
 }
 
 func (s *ServiceReader) InvalidateImageUpdateStatus(ctx context.Context, stackID string, serviceNames []string) error {
