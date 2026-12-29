@@ -25,7 +25,7 @@ func TestParseJournalEntries(t *testing.T) {
 		`{"__REALTIME_TIMESTAMP":"1712336010000000","PRIORITY":"3","MESSAGE":"Failed to bind","__CURSOR":"s=cursor-2"}`,
 	}, "\n")
 
-	entries, err := parseJournalEntries([]byte(output))
+	entries, err := parseJournalEntries([]byte(output), "")
 	if err != nil {
 		t.Fatalf("parseJournalEntries() error = %v", err)
 	}
@@ -49,7 +49,7 @@ func TestParseJournalEntriesSkipsNonJSONLines(t *testing.T) {
 		`{"__REALTIME_TIMESTAMP":"1712336010000000","PRIORITY":"3","MESSAGE":"Failed to bind","__CURSOR":"s=cursor-2"}`,
 	}, "\n")
 
-	entries, err := parseJournalEntries([]byte(output))
+	entries, err := parseJournalEntries([]byte(output), "")
 	if err != nil {
 		t.Fatalf("parseJournalEntries() error = %v", err)
 	}
@@ -70,7 +70,7 @@ func TestParseJournalEntriesPrefersStructuredApplicationLevel(t *testing.T) {
 		`{"__REALTIME_TIMESTAMP":"1712336020000000","PRIORITY":"4","MESSAGE":"systemd warning","__CURSOR":"s=cursor-3"}`,
 	}, "\n")
 
-	entries, err := parseJournalEntries([]byte(output))
+	entries, err := parseJournalEntries([]byte(output), "")
 	if err != nil {
 		t.Fatalf("parseJournalEntries() error = %v", err)
 	}

@@ -390,6 +390,38 @@ describe('HostPage', () => {
     expect(await screen.findByText(/path=\/api\/host\/metrics/)).toBeInTheDocument()
   })
 
+  it('can reveal paired backup PAM records without a refetch and keeps warnings and other sessions visible', async () => {
+    const opening = 'pam_unix(sudo:session): session opened for user root(uid=0) by (uid=104)'
+    const closing = 'pam_unix(sudo:session): session closed for user root'
+    mockGetStacklabLogs.mockResolvedValue({
+      ...logsResponse,
+      items: [
+        { ...makeLogEntry(1), message: 'COMMAND=/usr/lib/stacklab/bin/stacklab-backup-helper archive' },
+        { ...makeLogEntry(2), message: opening, backup_session: true },
+        { ...makeLogEntry(3), message: closing, backup_session: true },
+        { ...makeLogEntry(4), message: closing },
+        { ...makeLogEntry(5), message: 'PAM warning', level: 'warn', backup_session: true },
+      ],
+    })
+    render(<HostPage />)
+    expect(await screen.findByText(/COMMAND=.*backup-helper archive/)).toBeInTheDocument()
+    const button = screen.getByRole('button', { name: 'Show routine backup PAM sessions' })
+    expect(button).toHaveTextContent('2 hidden')
+    expect(screen.getByText('PAM warning')).toBeInTheDocument()
+    expect(screen.queryByText(opening)).not.toBeInTheDocument()
+    expect(screen.getAllByText(closing)).toHaveLength(1)
+    fireEvent.click(button)
+    expect(screen.getAllByText(closing)).toHaveLength(2)
+    fireEvent.click(button)
+    const search = screen.getByPlaceholderText('Filter...')
+    fireEvent.change(search, { target: { value: 'pam_unix' } })
+    expect(screen.getByText(opening)).toBeInTheDocument()
+    expect(button).toBeDisabled()
+    fireEvent.change(search, { target: { value: '' } })
+    expect(screen.queryByText(opening)).not.toBeInTheDocument()
+    expect(mockGetStacklabLogs).toHaveBeenCalledTimes(1)
+  })
+
   it('shows empty logs state', async () => {
     mockGetStacklabLogs.mockResolvedValue({
       items: [],

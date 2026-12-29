@@ -13,6 +13,7 @@ export function StacklabLogs() {
   const [level, setLevel] = useState<'' | (typeof LOG_LEVELS)[number]>('')
   const [filter, setFilter] = useState('')
   const [includeHttpAccess, setIncludeHttpAccess] = useState(false)
+  const [showBackupSessions, setShowBackupSessions] = useState(false)
   const [following, setFollowing] = useState(true)
   const cursorRef = useRef<string | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -71,9 +72,11 @@ export function StacklabLogs() {
     }
   }, [entries, following])
 
-  const filteredEntries = filter
-    ? entries.filter((e) => e.message.toLowerCase().includes(filter.toLowerCase()))
-    : entries
+  const search = filter.trim().toLowerCase()
+  const filteredEntries = search
+    ? entries.filter((entry) => entry.message.toLowerCase().includes(search))
+    : entries.filter((entry) => showBackupSessions || !entry.backup_session || entry.level !== 'info')
+  const hiddenCount = search ? 0 : entries.length - filteredEntries.length
 
   const levelColor: Record<string, string> = {
     debug: 'text-[var(--muted)]',
@@ -143,6 +146,23 @@ export function StacklabLogs() {
           </button>
 
           <button
+            type="button"
+            title={search ? 'Search includes backup sessions' : 'Show routine backup session opens and closes'}
+            aria-label="Show routine backup PAM sessions"
+            onClick={() => setShowBackupSessions((value) => !value)}
+            aria-pressed={showBackupSessions || Boolean(search)}
+            disabled={Boolean(search)}
+            className={cn(
+              'rounded-md border px-2.5 py-1 text-xs transition disabled:opacity-60',
+              showBackupSessions || search
+                ? 'border-[rgba(245,165,36,0.35)] bg-[rgba(245,165,36,0.14)] text-[var(--text)]'
+                : 'border-[var(--panel-border)] text-[var(--muted)] hover:text-[var(--text)]',
+            )}
+          >
+            PAM{hiddenCount > 0 && ` · ${hiddenCount} hidden`}
+          </button>
+
+          <button
             onClick={() => setFollowing(!following)}
             aria-pressed={following}
             className={cn(
@@ -179,7 +199,7 @@ export function StacklabLogs() {
           <div className="py-8 text-center text-[var(--muted)]" role="status" aria-live="polite">Loading logs...</div>
         )}
 
-        {!loading && entries.length === 0 && !error && (
+        {!loading && filteredEntries.length === 0 && !error && (
           <div className="py-8 text-center text-[var(--muted)]">
             No Stacklab log entries match the current view.
           </div>
