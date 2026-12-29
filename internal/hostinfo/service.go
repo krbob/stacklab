@@ -240,7 +240,7 @@ func (s *Service) StacklabLogs(ctx context.Context, query LogsQuery) (StacklabLo
 		return StacklabLogsResponse{}, fmt.Errorf("%w: %v", ErrLogsUnavailable, err)
 	}
 
-	entries, err := parseJournalEntries(output)
+	entries, err := parseJournalEntries(output, s.cfg.BackupHelperPath)
 	if err != nil {
 		return StacklabLogsResponse{}, fmt.Errorf("parse journal output: %w", err)
 	}
@@ -274,11 +274,12 @@ func rawJournalLimit(limit int, query LogsQuery) int {
 	return rawLimit
 }
 
-func parseJournalEntries(output []byte) ([]StacklabLogEntry, error) {
+func parseJournalEntries(output []byte, backupHelper string) ([]StacklabLogEntry, error) {
 	scanner := bufio.NewScanner(bytes.NewReader(output))
 	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
 
 	entries := make([]StacklabLogEntry, 0)
+	sessions := make(backupSessions)
 	for scanner.Scan() {
 		line := bytes.TrimSpace(scanner.Bytes())
 		if len(line) == 0 || bytes.Equal(line, []byte("-- No entries --")) {
@@ -305,6 +306,7 @@ func parseJournalEntries(output []byte) ([]StacklabLogEntry, error) {
 			continue
 		}
 		entries = append(entries, entry)
+		sessions.observe(raw, entries, backupHelper)
 	}
 
 	if err := scanner.Err(); err != nil {

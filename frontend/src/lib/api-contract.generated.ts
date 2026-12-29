@@ -2773,6 +2773,8 @@ export interface components {
       updated_at: string;
     };
     StacklabLogEntry: {
+      /** @description Identifies an informational PAM open or close record paired with a Stacklab backup helper invocation. The host panel can collapse these records. */
+      backup_session?: boolean;
       cursor: string;
       /** @enum {string} */
       level: "debug" | "info" | "warn" | "error";

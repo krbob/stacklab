@@ -186,8 +186,9 @@ type StacklabLogsResponse struct {
 }
 
 type StacklabLogEntry struct {
-	Timestamp time.Time `json:"timestamp"`
-	Level     string    `json:"level"`
-	Message   string    `json:"message"`
-	Cursor    string    `json:"cursor"`
+	Timestamp     time.Time `json:"timestamp"`
+	Level         string    `json:"level"`
+	Message       string    `json:"message"`
+	Cursor        string    `json:"cursor"`
+	BackupSession bool      `json:"backup_session,omitempty"`
 }

@@ -372,6 +372,11 @@ Notes:
 - the default response filters out routine HTTP access logs to keep `/host`
   focused on actionable Stacklab events; the journal remains unchanged and the
   UI can opt into full access-log visibility with `include_http=true`
+- The API keeps all PAM records. The host panel hides informational open/close
+  pairs marked `backup_session: true` by default. Select **PAM** or search the
+  logs to see them. The command itself stays visible. Pairing requires the
+  configured backup helper and matching sudo process, boot and user IDs in
+  the same journal batch. Incomplete pairs and warnings stay visible.
 - on hosts without readable `journald` service logs, the UI should show an unavailable/degraded state instead of treating it as a generic failure
 
 ## `GET /api/host/stacklab-logs/stream`

@@ -4705,6 +4705,9 @@ components:
     StacklabLogEntry:
       type: object
       properties:
+        backup_session:
+          type: boolean
+          description: Identifies an informational PAM open or close record paired with a Stacklab backup helper invocation. The host panel can collapse these records.
         timestamp:
           type: string
           format: date-time
