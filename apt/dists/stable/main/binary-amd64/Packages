@@ -1,21 +1,4 @@
 Package: stacklab
-Version: 2026.06.0
-Architecture: amd64
-Maintainer: Stacklab Maintainers <maintainers@stacklab.invalid>
-Depends: systemd, docker.io | docker-ce | moby-engine, docker-compose | docker-compose-plugin, git
-Recommends: ca-certificates
-Filename: pool/stable/main/s/stacklab/stacklab_2026.06.0_amd64.deb
-Size: 9134600
-MD5sum: 96716d0a43567e5f64ad6b7a7282973a
-SHA1: 7bff3279c300d36742d9924634fc8d4fbdd16cbf
-SHA256: ac222afbb442877815f4c47abc98db1228186ecce2096e248ba05c0ed35c7bd1
-Section: admin
-Priority: optional
-Description: Compose-first control panel for Docker Compose homelabs
- Stacklab is a host-native, filesystem-first control panel for Docker Compose
- homelabs running on a single Linux host.
-
-Package: stacklab
 Version: 2026.07.0
 Architecture: amd64
 Maintainer: Stacklab Maintainers <maintainers@stacklab.invalid>
@@ -97,6 +80,24 @@ Size: 15495794
 MD5sum: 8ffbd6840f805256ae5bcdb139d70729
 SHA1: 32a44a1e4138d9f2914f8aa61b30473ba895324c
 SHA256: 31ed02ece7ec6797122f542d013f6d5e82bc3e3640a6ac6347a737f85be82240
+Section: admin
+Priority: optional
+Homepage: https://github.com/krbob/stacklab
+Description: Host-native web control panel for Docker Compose stacks
+ Stacklab is a host-native web control panel for managing Docker Compose stacks
+ on a single Linux server.
+
+Package: stacklab
+Version: 2027.01.0
+Architecture: amd64
+Maintainer: Krzysztof Bobiński <krzysztof@bobinski.net>
+Depends: restic (>= 0.14), rclone (>= 1.60), tar, openssh-client, acl, adduser, systemd, docker.io | docker-ce | moby-engine, docker-cli | docker-ce-cli | moby-cli | docker.io (<< 26.0), docker-compose | docker-compose-plugin, git
+Recommends: ca-certificates, python3 (>= 3.9), python3-yaml
+Filename: pool/stable/main/s/stacklab/stacklab_2027.01.0_amd64.deb
+Size: 19005446
+MD5sum: 3154aeea1e457e20db0c728b708383b0
+SHA1: 685aeb9d5c6b7563188a274bbe1239234529e2ed
+SHA256: 0b68d4ec72051685a1c77667cff26f3a472b1cf50f8d5ce1ffef257e0fdcff7a
 Section: admin
 Priority: optional
 Homepage: https://github.com/krbob/stacklab
