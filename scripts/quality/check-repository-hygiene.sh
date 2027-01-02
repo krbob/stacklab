@@ -6,7 +6,7 @@ readonly ACTIONLINT_VERSION="v1.7.12"
 # renovate: datasource=go depName=github.com/zricethezav/gitleaks/v8
 readonly GITLEAKS_VERSION="v8.30.1"
 # renovate: datasource=github-releases depName=koalaman/shellcheck
-readonly SHELLCHECK_VERSION="0.11.0"
+readonly SHELLCHECK_VERSION="0.12.0"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${repo_root}"
