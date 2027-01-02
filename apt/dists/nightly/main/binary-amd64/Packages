@@ -1,22 +1,4 @@
 Package: stacklab
-Version: 2027.01.0~nightly20261212+r261.g8416a6a
-Architecture: amd64
-Maintainer: Krzysztof Bobiński <krzysztof@bobinski.net>
-Depends: restic (>= 0.14), rclone (>= 1.60), tar, openssh-client, acl, adduser, systemd, docker.io | docker-ce | moby-engine, docker-cli | docker-ce-cli | moby-cli | docker.io (<< 26.0), docker-compose | docker-compose-plugin, git
-Recommends: ca-certificates, python3 (>= 3.9), python3-yaml
-Filename: pool/nightly/main/s/stacklab/stacklab_2027.01.0~nightly20261212+r261.g8416a6a_amd64.deb
-Size: 15749320
-MD5sum: a94aad7ba9e7271785a16b342e29580c
-SHA1: 5bddc60b2161aa448a276aec475991d7ae1c4304
-SHA256: f766ea2815041267e239d8804013ba202a5cc37657a83e176a871eeddc7aee92
-Section: admin
-Priority: optional
-Homepage: https://github.com/krbob/stacklab
-Description: Host-native web control panel for Docker Compose stacks
- Stacklab is a host-native web control panel for managing Docker Compose stacks
- on a single Linux server.
-
-Package: stacklab
 Version: 2027.01.0~nightly20261213+r262.ge0cb6c8
 Architecture: amd64
 Maintainer: Krzysztof Bobiński <krzysztof@bobinski.net>
@@ -117,6 +99,24 @@ Size: 19005566
 MD5sum: 64e9150df6add5a71a7a6f7687692c06
 SHA1: a4d5346abe7c892e1bd73024602d7ce32903b252
 SHA256: e447e995ec8ffa8aa2a1fb7feb6ce72a2327a9d28ba536e3ca35096a70726b49
+Section: admin
+Priority: optional
+Homepage: https://github.com/krbob/stacklab
+Description: Host-native web control panel for Docker Compose stacks
+ Stacklab is a host-native web control panel for managing Docker Compose stacks
+ on a single Linux server.
+
+Package: stacklab
+Version: 2027.02.0~nightly20270102+r282.ge7acf1c
+Architecture: amd64
+Maintainer: Krzysztof Bobiński <krzysztof@bobinski.net>
+Depends: restic (>= 0.14), rclone (>= 1.60), tar, openssh-client, acl, adduser, systemd, docker.io | docker-ce | moby-engine, docker-cli | docker-ce-cli | moby-cli | docker.io (<< 26.0), docker-compose | docker-compose-plugin, git
+Recommends: ca-certificates, python3 (>= 3.9), python3-yaml
+Filename: pool/nightly/main/s/stacklab/stacklab_2027.02.0~nightly20270102+r282.ge7acf1c_amd64.deb
+Size: 19132684
+MD5sum: 91e016e2a61a1b2cdba893bac498d311
+SHA1: 4811da74a8c65a34a67c68e1996bdc24ea951edf
+SHA256: 1d1abed3c23e77eaf93c194f83e591ce9af39437a22b652f72f9b827462eb086
 Section: admin
 Priority: optional
 Homepage: https://github.com/krbob/stacklab
